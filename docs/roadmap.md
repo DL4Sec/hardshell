@@ -8,6 +8,17 @@
 - [x] Wire `agentbox run -- <cmd>` to boot the VM, mount `./` at `/workspace` via VirtioFS, execute `<cmd>`, propagate exit code, and shut down cleanly
 - [x] Verify sub-500ms boot and clean exit code propagation on macOS
 
+## Phase 2: Interactive PTY & Declarative Agent Registry
+- [x] Implement declarative Agent Registry (`internal/agent/registry.json`, `agent.go`, `registry.go`) for `claude` and `opencode`
+- [x] Map isolated host config storage (`~/.config/agentbox/agents/<id>`) and `history_files` symlinks into `GuestBootSpec`
+- [x] Implement host raw terminal (`termios`) passthrough and `SIGWINCH` window resize forwarding (`internal/session/tty.go`)
+- [x] Update `/init` (`guest/init/main.go`) to mount dynamic VirtioFS shares, allocate a Linux PTY (`/dev/ptmx`), and handle `WINCH <cols> <rows>` over `/dev/hvc1`
+- [x] Update `guest/build_alpine.sh` to provision base tools (`git`, `curl`, `bash`, `ripgrep`) and host-detected coding agents (`claude`, `opencode`) matching the developer's host environment
+- [x] Wire `agentbox run --claude`, `agentbox run --opencode`, `agentbox --claude`, `agentbox --opencode`, and `agentbox shell` in `cmd/agentbox/main.go`
+- [x] Verify interactive PTY rendering, `SIGWINCH` resizing, and isolated config persistence with unit and integration tests
+
 ## Future Phases (Tracked Enhancements)
 - [ ] **Configurable Micro-VM Compute Resources (Phase 4):** Support customizable vCPU count and RAM allocation via CLI flags (`--cpus`, `--memory`) and global profile presets (`cpus`, `memory_mb` in `~/.config/agentbox/config.yaml`) to handle heavy test suites and large repositories.
+- [ ] **Workspace-Scoped Chat History Filtering (Phase 4/5):** Scope or filter persisted agent chat histories (`~/.config/agentbox/agents/<id>`) per workspace/repository so unrelated project conversations are not exposed to the active session.
+- [ ] **Guest Agent Toolchain Version Sync & Update Management (Phase 5):** Keep pre-installed guest agent binaries (`claude`, `opencode`) synchronized with host versions (`agentbox image update-agents`) and suppress ephemeral in-VM auto-updater warnings (`DISABLE_AUTOUPDATER=1`).
 

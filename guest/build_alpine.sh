@@ -20,10 +20,12 @@ case "${HOST_ARCH}" in
 	arm64|aarch64)
 		ALPINE_ARCH="aarch64"
 		GO_ARCH="arm64"
+		NPM_ARCH="arm64"
 		;;
 	x86_64|amd64)
 		ALPINE_ARCH="x86_64"
 		GO_ARCH="amd64"
+		NPM_ARCH="x64"
 		;;
 	*)
 		echo "[build_alpine] unsupported host architecture: ${HOST_ARCH}" >&2
@@ -32,7 +34,7 @@ case "${HOST_ARCH}" in
 esac
 
 echo "[build_alpine] Targeting Alpine ${ALPINE_BRANCH} (${ALPINE_ARCH}, GOARCH=${GO_ARCH})"
-mkdir -p "${OUT_DIR}" "${CACHE_DIR}"
+mkdir -p "${OUT_DIR}/toolchain/bin" "${CACHE_DIR}/toolchain/bin"
 
 # 1. Resolve and download alpine-minirootfs with SHA-256 verification
 RELEASES_YAML="${WORK_DIR}/latest-releases.yaml"
@@ -50,12 +52,20 @@ echo "[build_alpine] Downloading ${MINIROOTFS_FILE}..."
 curl -fsSL "${ALPINE_MIRROR}/releases/${ALPINE_ARCH}/${MINIROOTFS_FILE}" -o "${WORK_DIR}/${MINIROOTFS_FILE}"
 echo "${MINIROOTFS_SHA256}  ${WORK_DIR}/${MINIROOTFS_FILE}" | shasum -a 256 -c -
 
-# 2. Resolve and download linux-virt APK
-echo "[build_alpine] Resolving linux-virt package version..."
-APKINDEX_TAR="${WORK_DIR}/APKINDEX.tar.gz"
-curl -fsSL "${ALPINE_MIRROR}/main/${ALPINE_ARCH}/APKINDEX.tar.gz" -o "${APKINDEX_TAR}"
-LINUX_VIRT_VER="$(tar -xzO -f "${APKINDEX_TAR}" APKINDEX | awk '/^P:linux-virt$/{flag=1; next} flag && /^V:/ && !done {sub(/^V:/, ""); print; done=1} /^$/{flag=0}')"
+# 2. Download APKINDEX for main and community repositories
+echo "[build_alpine] Fetching Alpine APK indices..."
+APKINDEX_MAIN="${WORK_DIR}/APKINDEX.main"
+APKINDEX_COMMUNITY="${WORK_DIR}/APKINDEX.community"
+curl -fsSL "${ALPINE_MIRROR}/main/${ALPINE_ARCH}/APKINDEX.tar.gz" | tar -xzO APKINDEX > "${APKINDEX_MAIN}"
+curl -fsSL "${ALPINE_MIRROR}/community/${ALPINE_ARCH}/APKINDEX.tar.gz" | tar -xzO APKINDEX > "${APKINDEX_COMMUNITY}"
 
+resolve_apk_version() {
+	local index_file="$1"
+	local pkg_name="$2"
+	awk -v pkg="P:${pkg_name}" '$0 == pkg {flag=1; next} flag && /^V:/ {sub(/^V:/, ""); print; exit} /^$/ {flag=0}' "${index_file}"
+}
+
+LINUX_VIRT_VER="$(resolve_apk_version "${APKINDEX_MAIN}" "linux-virt")"
 if [[ -z "${LINUX_VIRT_VER}" ]]; then
 	echo "[build_alpine] Failed to resolve linux-virt version from APKINDEX" >&2
 	exit 1
@@ -96,10 +106,32 @@ else
 	cp "${RAW_VMLINUZ}" "${OUT_DIR}/vmlinuz"
 fi
 
-# 4. Assemble rootfs directory
+# 4. Assemble rootfs directory & install lightweight runtime libraries + CLI utilities
 ROOTFS_DIR="${WORK_DIR}/rootfs"
 mkdir -p "${ROOTFS_DIR}"
 tar -xzf "${WORK_DIR}/${MINIROOTFS_FILE}" -C "${ROOTFS_DIR}"
+
+install_apk_into_rootfs() {
+	local repo="$1"
+	local index_file="$2"
+	local pkg="$3"
+	local ver
+	ver="$(resolve_apk_version "${index_file}" "${pkg}")"
+	if [[ -z "${ver}" ]]; then
+		echo "[build_alpine] Warning: could not resolve ${pkg} in ${repo}" >&2
+		return 0
+	fi
+	local apk_file="${pkg}-${ver}.apk"
+	echo "[build_alpine] Installing Alpine package ${apk_file}..."
+	curl -fsSL "${ALPINE_MIRROR}/${repo}/${ALPINE_ARCH}/${apk_file}" -o "${WORK_DIR}/${apk_file}"
+	tar -xzf "${WORK_DIR}/${apk_file}" -C "${ROOTFS_DIR}" 2>/dev/null || true
+	rm -f "${ROOTFS_DIR}/.PKGINFO" "${ROOTFS_DIR}/.SIGN."* "${ROOTFS_DIR}/.post-install" "${ROOTFS_DIR}/.pre-install" "${ROOTFS_DIR}/.trigger"
+}
+
+for main_pkg in ca-certificates-bundle libgcc libstdc++ ncurses-terminfo-base ncurses-libs readline bash pcre2; do
+	install_apk_into_rootfs "main" "${APKINDEX_MAIN}" "${main_pkg}"
+done
+install_apk_into_rootfs "community" "${APKINDEX_COMMUNITY}" "ripgrep"
 
 # Copy essential kernel modules (fuse, virtiofs, virtio-rng, virtio_net, vsock)
 KVER_DIR="$(find "${KERNEL_EXTRACT_DIR}/lib/modules" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
@@ -124,27 +156,98 @@ if [[ -n "${KVER_DIR}" ]]; then
 	done
 fi
 
-# 5. Compile static Go /init binary into rootfs
+# 5. Provision host-detected coding agents into read-only toolchain mount
+should_install_agent() {
+	local agent_bin="$1"
+	if [[ ",${AGENTBOX_FORCE_AGENTS:-}," == *",${agent_bin},"* ]]; then
+		return 0
+	fi
+	command -v "${agent_bin}" >/dev/null 2>&1
+}
+
+resolve_npm_tarball() {
+	local pkg_name="$1"
+	local desired_ver="$2"
+	python3 - "${pkg_name}" "${desired_ver}" <<'PYEOF'
+import json, sys, urllib.request
+
+pkg, ver = sys.argv[1], sys.argv[2]
+urls = []
+if ver:
+    urls.append(f"https://registry.npmjs.org/{pkg}/{ver}")
+urls.append(f"https://registry.npmjs.org/{pkg}/latest")
+
+for url in urls:
+    try:
+        with urllib.request.urlopen(url, timeout=15) as resp:
+            data = json.load(resp)
+            tarball = data.get("dist", {}).get("tarball", "")
+            resolved_ver = data.get("version", "")
+            if tarball:
+                print(f"{resolved_ver}|{tarball}")
+                sys.exit(0)
+    except Exception:
+        continue
+sys.exit(1)
+PYEOF
+}
+
+if should_install_agent "claude"; then
+	HOST_CLAUDE_VER="$(claude --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
+	echo "[build_alpine] Detected 'claude' on host (version: ${HOST_CLAUDE_VER:-unknown}); provisioning Linux musl binary..."
+	CLAUDE_NPM_PKG="@anthropic-ai/claude-code-linux-${NPM_ARCH}-musl"
+	CLAUDE_INFO="$(resolve_npm_tarball "${CLAUDE_NPM_PKG}" "${HOST_CLAUDE_VER}")"
+	CLAUDE_RESOLVED_VER="${CLAUDE_INFO%%|*}"
+	CLAUDE_TARBALL="${CLAUDE_INFO#*|}"
+	echo "[build_alpine] Downloading ${CLAUDE_NPM_PKG}@${CLAUDE_RESOLVED_VER}..."
+	mkdir -p "${WORK_DIR}/claude-pkg"
+	curl -fsSL "${CLAUDE_TARBALL}" | tar -xz -C "${WORK_DIR}/claude-pkg"
+	cp "${WORK_DIR}/claude-pkg/package/claude" "${OUT_DIR}/toolchain/bin/claude"
+	chmod 0755 "${OUT_DIR}/toolchain/bin/claude"
+	cp "${OUT_DIR}/toolchain/bin/claude" "${CACHE_DIR}/toolchain/bin/claude"
+else
+	echo "[build_alpine] Skipping 'claude' provisioning (not installed on host)"
+fi
+
+if should_install_agent "opencode"; then
+	HOST_OPENCODE_VER="$(opencode --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
+	echo "[build_alpine] Detected 'opencode' on host (version: ${HOST_OPENCODE_VER:-unknown}); provisioning Linux musl binary..."
+	OPENCODE_NPM_PKG="opencode-linux-${NPM_ARCH}-musl"
+	OPENCODE_INFO="$(resolve_npm_tarball "${OPENCODE_NPM_PKG}" "${HOST_OPENCODE_VER}")"
+	OPENCODE_RESOLVED_VER="${OPENCODE_INFO%%|*}"
+	OPENCODE_TARBALL="${OPENCODE_INFO#*|}"
+	echo "[build_alpine] Downloading ${OPENCODE_NPM_PKG}@${OPENCODE_RESOLVED_VER}..."
+	mkdir -p "${WORK_DIR}/opencode-pkg"
+	curl -fsSL "${OPENCODE_TARBALL}" | tar -xz -C "${WORK_DIR}/opencode-pkg"
+	cp "${WORK_DIR}/opencode-pkg/package/bin/opencode" "${OUT_DIR}/toolchain/bin/opencode"
+	chmod 0755 "${OUT_DIR}/toolchain/bin/opencode"
+	cp "${OUT_DIR}/toolchain/bin/opencode" "${CACHE_DIR}/toolchain/bin/opencode"
+else
+	echo "[build_alpine] Skipping 'opencode' provisioning (not installed on host)"
+fi
+
+# 6. Compile static Go /init binary into rootfs
 echo "[build_alpine] Compiling static Linux /init (${GO_ARCH})..."
 (
 	cd "${REPO_ROOT}"
 	CGO_ENABLED=0 GOOS=linux GOARCH="${GO_ARCH}" go build -trimpath -ldflags="-s -w" -o "${ROOTFS_DIR}/init" ./guest/init
 )
 chmod 0755 "${ROOTFS_DIR}/init"
-mkdir -p "${ROOTFS_DIR}/workspace" "${ROOTFS_DIR}/proc" "${ROOTFS_DIR}/sys" "${ROOTFS_DIR}/dev" "${ROOTFS_DIR}/tmp"
+mkdir -p "${ROOTFS_DIR}/workspace" "${ROOTFS_DIR}/opt/agentbox" "${ROOTFS_DIR}/proc" "${ROOTFS_DIR}/sys" "${ROOTFS_DIR}/dev" "${ROOTFS_DIR}/dev/pts" "${ROOTFS_DIR}/tmp" "${ROOTFS_DIR}/root"
 
-# 6. Package initramfs.cpio.gz with root:root ownership
+# 7. Package initramfs.cpio.gz with root:root ownership
 echo "[build_alpine] Packaging initramfs.cpio.gz..."
 (
 	cd "${ROOTFS_DIR}"
 	find . -print0 | cpio --null -o -H newc -R 0:0 2>/dev/null | gzip -1 > "${OUT_DIR}/initramfs.cpio.gz"
 )
 
-# 7. Populate ~/.cache/agentbox/images
+# 8. Populate ~/.cache/agentbox/images
 cp "${OUT_DIR}/vmlinuz" "${CACHE_DIR}/vmlinuz"
 cp "${OUT_DIR}/initramfs.cpio.gz" "${CACHE_DIR}/initramfs.cpio.gz"
 
 echo "[build_alpine] Success!"
 echo "  Kernel:    ${OUT_DIR}/vmlinuz ($(du -h "${OUT_DIR}/vmlinuz" | awk '{print $1}'))"
 echo "  Initramfs: ${OUT_DIR}/initramfs.cpio.gz ($(du -h "${OUT_DIR}/initramfs.cpio.gz" | awk '{print $1}'))"
+echo "  Toolchain: ${CACHE_DIR}/toolchain/bin ($(ls -1 "${CACHE_DIR}/toolchain/bin" 2>/dev/null | tr '\n' ' '))"
 echo "  Cached at: ${CACHE_DIR}/"

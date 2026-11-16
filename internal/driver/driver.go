@@ -19,6 +19,10 @@ type GuestBootSpec struct {
 	GitMode     string            `json:"git_mode"` // "read-only", "local-only", "unrestricted"
 	HTTPProxy   string            `json:"http_proxy"`
 	Interactive bool              `json:"interactive"`
+	Mounts      []MountSpec       `json:"mounts,omitempty"`
+	Symlinks    map[string]string `json:"symlinks,omitempty"` // LinkPath -> TargetPath inside guest
+	Rows        uint16            `json:"rows,omitempty"`
+	Cols        uint16            `json:"cols,omitempty"`
 }
 
 // EncodeKernelParam serializes GuestBootSpec into a base64-encoded JSON string
@@ -79,4 +83,5 @@ type HypervisorDriver interface {
 	Wait() (exitCode int, err error)
 	Stop() error
 	AttachConsole(stdin io.Reader, stdout io.Writer, stderr io.Writer) error
+	ResizeConsole(cols, rows uint16) error
 }

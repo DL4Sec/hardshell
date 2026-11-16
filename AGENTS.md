@@ -5,6 +5,7 @@
 - Active phase checklist and execution state: `@docs/roadmap.md`
 - User-facing CLI reference and feature status: `@README.md`
 - `GuestBootSpec` is the single source of truth passed to the guest VM at boot. Do not pass ad-hoc environment flags across `internal/driver`, `internal/hardening`, or `internal/agent`.
+- **Host Environment as Agent Toolchain Source of Truth:** During guest image provisioning (`guest/build_alpine.sh`), inspect the developer's host environment (`command -v claude`, `command -v opencode`) and install only the agents present on the host (matching the host version when possible; overrideable via `AGENTBOX_FORCE_AGENTS`). Skip installing agent binaries that are not present on the host.
 - Never inject `CLAUDE.md` or `AGENTS.md` into `/workspace`; inject boundary rules only into the guest's isolated home config directory.
 
 ## Build & Test Commands

@@ -1,0 +1,60 @@
+package agent
+
+import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"sort"
+)
+
+//go:embed registry.json
+var embeddedRegistryJSON []byte
+
+type registryFile struct {
+	Agents []AgentProfile `json:"agents"`
+}
+
+// Registry holds the set of supported coding agent specifications.
+type Registry struct {
+	byID map[string]AgentProfile
+}
+
+// LoadDefaultRegistry parses the embedded registry.json.
+func LoadDefaultRegistry() (*Registry, error) {
+	return ParseRegistry(embeddedRegistryJSON)
+}
+
+// ParseRegistry parses a JSON registry payload.
+func ParseRegistry(data []byte) (*Registry, error) {
+	var rf registryFile
+	if err := json.Unmarshal(data, &rf); err != nil {
+		return nil, fmt.Errorf("parse agent registry: %w", err)
+	}
+	byID := make(map[string]AgentProfile, len(rf.Agents))
+	for _, a := range rf.Agents {
+		if a.ID == "" || a.Binary == "" {
+			return nil, fmt.Errorf("invalid agent profile in registry: id and binary are required")
+		}
+		byID[a.ID] = a
+	}
+	return &Registry{byID: byID}, nil
+}
+
+// Get resolves an AgentProfile by ID (e.g. "claude", "opencode").
+func (r *Registry) Get(id string) (AgentProfile, error) {
+	prof, ok := r.byID[id]
+	if !ok {
+		return AgentProfile{}, fmt.Errorf("unsupported agent %q (supported: %v)", id, r.IDs())
+	}
+	return prof, nil
+}
+
+// IDs returns a sorted slice of registered agent IDs.
+func (r *Registry) IDs() []string {
+	ids := make([]string, 0, len(r.byID))
+	for id := range r.byID {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
