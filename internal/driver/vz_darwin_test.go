@@ -116,3 +116,110 @@ func TestVZDriverBootMountAndExitCode(t *testing.T) {
 		t.Fatalf("unexpected guest file content: got %q, want %q", string(guestOutput), "from-guest")
 	}
 }
+
+func TestVZDriverInteractivePTYResizeAndAgentMounts(t *testing.T) {
+	assets := findTestAssets(t)
+	workDir := t.TempDir()
+	resolvedWorkDir, err := filepath.EvalSymlinks(workDir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(workDir): %v", err)
+	}
+
+	agentCfgDir := t.TempDir()
+	resolvedAgentCfgDir, err := filepath.EvalSymlinks(agentCfgDir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(agentCfgDir): %v", err)
+	}
+	stateDir := filepath.Join(resolvedAgentCfgDir, ".agentbox-state")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatalf("MkdirAll(stateDir): %v", err)
+	}
+	hostHistFile := filepath.Join(stateDir, ".claude.json")
+	if err := os.WriteFile(hostHistFile, []byte(`{"init":true}`), 0o600); err != nil {
+		t.Fatalf("WriteFile(hostHistFile): %v", err)
+	}
+
+	drv, err := NewDriver()
+	if err != nil {
+		t.Fatalf("NewDriver: %v", err)
+	}
+
+	var stdout bytes.Buffer
+	if err := drv.AttachConsole(strings.NewReader(""), &stdout, &stdout); err != nil {
+		t.Fatalf("AttachConsole: %v", err)
+	}
+
+	mounts := []MountSpec{
+		{
+			Tag:       "workspace",
+			HostPath:  resolvedWorkDir,
+			GuestPath: "/workspace",
+			ReadOnly:  false,
+		},
+		{
+			Tag:       "agent_claude_0",
+			HostPath:  resolvedAgentCfgDir,
+			GuestPath: "/root/.claude",
+			ReadOnly:  false,
+		},
+	}
+
+	spec := GuestBootSpec{
+		AgentBinary: "/bin/sh",
+		AgentArgs: []string{
+			"-c",
+			"tty && stty size && echo -n '{\"persisted\":true}' > /root/.claude.json && echo -n 'cfg-ok' > /root/.claude/settings.json",
+		},
+		WorkDir:     "/workspace",
+		Interactive: true,
+		Cols:        132,
+		Rows:        43,
+		Mounts:      mounts,
+		Symlinks: map[string]string{
+			"/root/.claude.json": "/root/.claude/.agentbox-state/.claude.json",
+		},
+	}
+
+	if err := drv.Init(assets, mounts, spec); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if err := drv.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	// Exercise ResizeConsole over hvc1 control channel
+	_ = drv.ResizeConsole(132, 43)
+
+	exitCode, err := drv.Wait()
+	if err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	if exitCode != 0 {
+		t.Fatalf("expected exit code 0, got %d (output: %q)", exitCode, stdout.String())
+	}
+
+	outStr := stdout.String()
+	if !strings.Contains(outStr, "/dev/pts/0") {
+		t.Fatalf("expected interactive command to run on /dev/pts/0, got %q", outStr)
+	}
+	if !strings.Contains(outStr, "43 132") {
+		t.Fatalf("expected stty size '43 132', got %q", outStr)
+	}
+
+	// Verify symlinked history file persisted back to isolated host storage
+	histBytes, err := os.ReadFile(hostHistFile)
+	if err != nil {
+		t.Fatalf("ReadFile(hostHistFile): %v", err)
+	}
+	if string(histBytes) != `{"persisted":true}` {
+		t.Fatalf("unexpected persisted history content: %q", string(histBytes))
+	}
+
+	// Verify agent config dir persisted back to isolated host storage
+	cfgBytes, err := os.ReadFile(filepath.Join(resolvedAgentCfgDir, "settings.json"))
+	if err != nil {
+		t.Fatalf("ReadFile(settings.json): %v", err)
+	}
+	if string(cfgBytes) != "cfg-ok" {
+		t.Fatalf("unexpected persisted config content: %q", string(cfgBytes))
+	}
+}

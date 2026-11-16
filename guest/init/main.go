@@ -3,14 +3,34 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
+	"unsafe"
 
 	"github.com/dl4sec/agentbox/internal/driver"
+	"golang.org/x/term"
 )
+
+const (
+	ioctlTIOCGPTN   = 0x80045430
+	ioctlTIOCSPTLCK = 0x40045431
+	ioctlTIOCSWINSZ = 0x5414
+)
+
+type winsize struct {
+	Row    uint16
+	Col    uint16
+	Xpixel uint16
+	Ypixel uint16
+}
 
 func main() {
 	exitCode := runInit()
@@ -18,17 +38,23 @@ func main() {
 }
 
 func runInit() int {
-	// 1. Mount core virtual filesystems
+	// 1. Mount core virtual filesystems (including devpts for interactive PTY allocation and /dev/shm)
 	mustMount("proc", "/proc", "proc", 0, "")
 	mustMount("sysfs", "/sys", "sysfs", 0, "")
 	mustMount("devtmpfs", "/dev", "devtmpfs", 0, "")
-	mustMount("tmpfs", "/tmp", "tmpfs", 0, "")
+	mustMount("devpts", "/dev/pts", "devpts", 0, "gid=5,mode=620,ptmxmode=0666")
+	mustMount("tmpfs", "/dev/shm", "tmpfs", 0, "mode=1777")
+	mustMount("tmpfs", "/tmp", "tmpfs", 0, "mode=1777")
+	mustMount("tmpfs", "/run", "tmpfs", 0, "mode=0755")
 
-	// 2. Load Virtio console and VirtioFS kernel modules if built as modules
+	// 2. Configure hostname and loopback network interface (127.0.0.1) required by local agent servers
+	setupNetworkingAndHostname()
+
+	// 3. Load Virtio console and VirtioFS kernel modules if built as modules
 	loadKernelModules()
 
-	// 3. Rebind stdio to /dev/hvc0 if available so command output streams cleanly
-	bindConsole("/dev/hvc0")
+	// 3. Rebind stdio to /dev/hvc0 in raw mode so hvc0 is a clean 8-bit pipe
+	bindConsoleRaw("/dev/hvc0")
 
 	// 4. Parse GuestBootSpec from /proc/cmdline
 	cmdlineBytes, err := os.ReadFile("/proc/cmdline")
@@ -43,26 +69,64 @@ func runInit() int {
 		return 1
 	}
 
-	// 5. Mount VirtioFS workspace share at /workspace
-	if err := os.MkdirAll("/workspace", 0o755); err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox-init] mkdir /workspace failed: %v\n", err)
-		return 1
+	// 5. Mount VirtioFS shares (defaulting to /workspace if Mounts is empty)
+	mounts := spec.Mounts
+	if len(mounts) == 0 {
+		mounts = []driver.MountSpec{
+			{
+				Tag:       "workspace",
+				GuestPath: "/workspace",
+				ReadOnly:  false,
+			},
+		}
 	}
-	if err := syscall.Mount("workspace", "/workspace", "virtiofs", 0, ""); err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox-init] mount virtiofs workspace failed: %v\n", err)
-		return 1
+
+	var mountedPaths []string
+	for _, m := range mounts {
+		if err := os.MkdirAll(m.GuestPath, 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "[agentbox-init] mkdir %s failed: %v\n", m.GuestPath, err)
+			return 1
+		}
+		var flags uintptr
+		if m.ReadOnly {
+			flags |= syscall.MS_RDONLY
+		}
+		if err := syscall.Mount(m.Tag, m.GuestPath, "virtiofs", flags, ""); err != nil {
+			fmt.Fprintf(os.Stderr, "[agentbox-init] mount virtiofs (%s -> %s) failed: %v\n", m.Tag, m.GuestPath, err)
+			return 1
+		}
+		mountedPaths = append(mountedPaths, m.GuestPath)
 	}
 	defer func() {
 		_ = os.Chdir("/")
 		syscall.Sync()
-		_ = syscall.Unmount("/workspace", 0)
+		for i := len(mountedPaths) - 1; i >= 0; i-- {
+			_ = syscall.Unmount(mountedPaths[i], 0)
+		}
 	}()
 
-	// 6. Configure environment and working directory
-	defaultPath := "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	// 6. Wire persistent symlinks (e.g. ~/.claude.json -> ~/.claude/.agentbox-state/.claude.json)
+	for linkPath, targetPath := range spec.Symlinks {
+		_ = os.MkdirAll(filepath.Dir(linkPath), 0o755)
+		_ = os.Remove(linkPath)
+		if err := os.Symlink(targetPath, linkPath); err != nil {
+			fmt.Fprintf(os.Stderr, "[agentbox-init] symlink %s -> %s failed: %v\n", linkPath, targetPath, err)
+		}
+	}
+
+	// Expose /opt/agentbox/bin tools in /usr/local/bin and /etc/profile.d so login shells
+	// (which reset PATH in /etc/profile) can always invoke `claude` and `opencode` directly.
+	linkToolchainBinaries("/opt/agentbox/bin", "/usr/local/bin")
+	_ = os.MkdirAll("/etc/profile.d", 0o755)
+	_ = os.WriteFile("/etc/profile.d/agentbox.sh", []byte("export PATH=\"/opt/agentbox/bin:$PATH\"\n"), 0o644)
+
+	// 7. Configure environment and working directory
+	defaultPath := "/opt/agentbox/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin"
 	_ = os.Setenv("PATH", defaultPath)
 	_ = os.Setenv("HOME", "/root")
+	_ = os.Setenv("USER", "root")
 	_ = os.Setenv("TERM", "xterm-256color")
+	_ = os.Setenv("COLORTERM", "truecolor")
 
 	for k, v := range spec.Env {
 		_ = os.Setenv(k, v)
@@ -83,16 +147,21 @@ func runInit() int {
 		return 1
 	}
 
-	// 7. Execute target command from GuestBootSpec
+	// 8. Resolve target executable
 	binPath, err := exec.LookPath(spec.AgentBinary)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox-init] executable %q not found: %v\n", spec.AgentBinary, err)
+		fmt.Fprintf(os.Stderr, "[agentbox-init] executable %q not found in guest PATH: %v\n", spec.AgentBinary, err)
 		return 127
 	}
 
 	cmd := exec.Command(binPath, spec.AgentArgs...)
 	cmd.Dir = workDir
 	cmd.Env = os.Environ()
+
+	if spec.Interactive {
+		return runInteractivePTY(cmd, spec.Cols, spec.Rows)
+	}
+
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -109,9 +178,172 @@ func runInit() int {
 	return 0
 }
 
+func runInteractivePTY(cmd *exec.Cmd, cols, rows uint16) int {
+	ptmx, pts, err := openPTY()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[agentbox-init] openPTY failed (%v), falling back to direct stdio\n", err)
+		cmd.Stdin = os.Stdin
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				return exitErr.ExitCode()
+			}
+			return 1
+		}
+		return 0
+	}
+	defer ptmx.Close()
+
+	if cols == 0 {
+		cols = 80
+	}
+	if rows == 0 {
+		rows = 24
+	}
+	setWinsize(ptmx.Fd(), cols, rows)
+
+	// Listen for dynamic window resizes ("WINCH <cols> <rows>") from host over /dev/hvc1
+	stopWinch := make(chan struct{})
+	defer close(stopWinch)
+	go watchHostWinch(ptmx.Fd(), stopWinch)
+
+	cmd.Stdin = pts
+	cmd.Stdout = pts
+	cmd.Stderr = pts
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Setsid:  true,
+		Setctty: true,
+		Ctty:    0,
+	}
+
+	if err := cmd.Start(); err != nil {
+		_ = pts.Close()
+		fmt.Fprintf(os.Stderr, "[agentbox-init] start interactive command failed: %v\n", err)
+		return 1
+	}
+	// Close slave fd in parent so EOF is detected when child exits
+	_ = pts.Close()
+
+	outDone := make(chan struct{})
+	go func() {
+		defer close(outDone)
+		_, _ = io.Copy(os.Stdout, ptmx)
+	}()
+
+	go func() {
+		_, _ = io.Copy(ptmx, os.Stdin)
+	}()
+
+	err = cmd.Wait()
+	_ = ptmx.Close()
+	<-outDone
+
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return exitErr.ExitCode()
+		}
+		return 1
+	}
+	return 0
+}
+
+func openPTY() (ptmx *os.File, pts *os.File, err error) {
+	ptmx, err = os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// Unlock slave pty
+	var unlock int32 = 0
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, ptmx.Fd(), ioctlTIOCSPTLCK, uintptr(unsafe.Pointer(&unlock))); errno != 0 {
+		_ = ptmx.Close()
+		return nil, nil, errno
+	}
+
+	// Query allocated slave pty number
+	var ptyNum uint32
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, ptmx.Fd(), ioctlTIOCGPTN, uintptr(unsafe.Pointer(&ptyNum))); errno != 0 {
+		_ = ptmx.Close()
+		return nil, nil, errno
+	}
+
+	slavePath := fmt.Sprintf("/dev/pts/%d", ptyNum)
+	pts, err = os.OpenFile(slavePath, os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		_ = ptmx.Close()
+		return nil, nil, err
+	}
+
+	return ptmx, pts, nil
+}
+
+func setWinsize(fd uintptr, cols, rows uint16) {
+	ws := winsize{
+		Row: rows,
+		Col: cols,
+	}
+	_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, fd, ioctlTIOCSWINSZ, uintptr(unsafe.Pointer(&ws)))
+}
+
+func watchHostWinch(ptyFd uintptr, stop <-chan struct{}) {
+	ctrlIn, err := os.OpenFile("/dev/hvc1", os.O_RDONLY, 0)
+	if err != nil {
+		return
+	}
+	defer ctrlIn.Close()
+
+	go func() {
+		<-stop
+		_ = ctrlIn.Close()
+	}()
+
+	scanner := bufio.NewScanner(ctrlIn)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) == 3 && fields[0] == "WINCH" {
+			c, errC := strconv.ParseUint(fields[1], 10, 16)
+			r, errR := strconv.ParseUint(fields[2], 10, 16)
+			if errC == nil && errR == nil && c > 0 && r > 0 {
+				setWinsize(ptyFd, uint16(c), uint16(r))
+			}
+		}
+	}
+}
+
 func mustMount(source, target, fstype string, flags uintptr, data string) {
 	_ = os.MkdirAll(target, 0o755)
 	_ = syscall.Mount(source, target, fstype, flags, data)
+}
+
+func setupNetworkingAndHostname() {
+	_ = syscall.Sethostname([]byte("agentbox"))
+	_ = os.WriteFile("/etc/hostname", []byte("agentbox\n"), 0o644)
+	_ = os.WriteFile("/etc/hosts", []byte("127.0.0.1\tlocalhost agentbox\n::1\t\tlocalhost ip6-localhost ip6-loopback\n"), 0o644)
+	if _, err := os.Stat("/sbin/ifconfig"); err == nil {
+		_ = exec.Command("/sbin/ifconfig", "lo", "127.0.0.1", "up").Run()
+	} else if _, err := os.Stat("/sbin/ip"); err == nil {
+		_ = exec.Command("/sbin/ip", "link", "set", "lo", "up").Run()
+	}
+}
+
+func linkToolchainBinaries(srcDir, dstDir string) {
+	entries, err := os.ReadDir(srcDir)
+	if err != nil {
+		return
+	}
+	_ = os.MkdirAll(dstDir, 0o755)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		srcPath := filepath.Join(srcDir, entry.Name())
+		dstPath := filepath.Join(dstDir, entry.Name())
+		_ = os.Remove(dstPath)
+		_ = os.Symlink(srcPath, dstPath)
+	}
 }
 
 func loadKernelModules() {
@@ -122,12 +354,13 @@ func loadKernelModules() {
 	}
 }
 
-func bindConsole(devPath string) {
+func bindConsoleRaw(devPath string) {
 	f, err := os.OpenFile(devPath, os.O_RDWR, 0)
 	if err != nil {
 		return
 	}
 	defer f.Close()
+	_, _ = term.MakeRaw(int(f.Fd()))
 	_, _, _ = syscall.Syscall(syscall.SYS_DUP3, f.Fd(), os.Stdin.Fd(), 0)
 	_, _, _ = syscall.Syscall(syscall.SYS_DUP3, f.Fd(), os.Stdout.Fd(), 0)
 	_, _, _ = syscall.Syscall(syscall.SYS_DUP3, f.Fd(), os.Stderr.Fd(), 0)

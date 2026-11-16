@@ -33,3 +33,7 @@ func (d *stubDriver) Stop() error {
 func (d *stubDriver) AttachConsole(stdin io.Reader, stdout io.Writer, stderr io.Writer) error {
 	return nil
 }
+
+func (d *stubDriver) ResizeConsole(cols, rows uint16) error {
+	return nil
+}

@@ -1,0 +1,47 @@
+{
+  "agents": [
+    {
+      "id": "claude",
+      "name": "Claude Code",
+      "binary": "claude",
+      "default_args": [],
+      "config_dirs": [
+        {
+          "host_path": "claude",
+          "guest_path": "~/.claude"
+        }
+      ],
+      "env_vars": [
+        "ANTHROPIC_API_KEY"
+      ],
+      "default_env": {
+        "DISABLE_AUTOUPDATER": "1"
+      },
+      "history_files": [
+        "~/.claude.json"
+      ],
+      "global_rule_rel": "CLAUDE.md"
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "binary": "opencode",
+      "default_args": [],
+      "config_dirs": [
+        {
+          "host_path": "opencode",
+          "guest_path": "~/.config/opencode"
+        }
+      ],
+      "env_vars": [
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY"
+      ],
+      "default_env": {},
+      "history_files": [
+        "~/.opencode_history"
+      ],
+      "global_rule_rel": "AGENTS.md"
+    }
+  ]
+}

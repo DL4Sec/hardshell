@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	defaultVCPUs     uint   = 2
-	defaultMemoryMiB uint64 = 512
+	defaultVCPUs     uint   = 4
+	defaultMemoryMiB uint64 = 2048
 )
 
 // VZDriver implements HypervisorDriver on macOS using Apple's Virtualization.framework.
@@ -82,6 +82,10 @@ func (d *VZDriver) Init(imagePaths ImageAssets, mounts []MountSpec, spec GuestBo
 	}
 	if _, err := os.Stat(imagePaths.InitrdPath); err != nil {
 		return fmt.Errorf("initrd image not found at %s: %w", imagePaths.InitrdPath, err)
+	}
+
+	if len(spec.Mounts) == 0 && len(mounts) > 0 {
+		spec.Mounts = mounts
 	}
 
 	encodedSpec, err := spec.EncodeKernelParam()
@@ -337,6 +341,18 @@ func (d *VZDriver) Stop() error {
 		return err
 	}
 	return nil
+}
+
+// ResizeConsole forwards terminal window dimension changes over the control serial port (hvc1).
+func (d *VZDriver) ResizeConsole(cols, rows uint16) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.ctrlInW == nil {
+		return nil
+	}
+	_, err := fmt.Fprintf(d.ctrlInW, "WINCH %d %d\n", cols, rows)
+	return err
 }
 
 func (d *VZDriver) cleanupPipes() {
