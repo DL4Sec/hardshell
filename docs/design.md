@@ -239,7 +239,7 @@ To completely eliminate **Repository Config Poisoning**, `AgentBox` deliberately
 
 #### Configuration Precedence Hierarchy
 
-1. Explicit CLI flags (`--network`, `--git`, `--no-audit`, `--profile`).
+1. Explicit CLI flags (`--network`, `--git`, `--cpus`, `--memory`, `--no-audit`, `--profile`).
 2. Named global profile preset (`~/.config/agentbox/config.yaml`).
 3. Global default profile settings (`~/.config/agentbox/config.yaml`).
 
@@ -254,18 +254,24 @@ profiles:
     agent: "claude"
     network: "agent-only"
     git: "read-only"
+    cpus: 2
+    memory_mb: 512
     audit: false
 
   strict:
     agent: "claude"
     network: "offline"
     git: "read-only"
+    cpus: 2
+    memory_mb: 512
     audit: true
 
   permissive:
     agent: "claude"
     network: "unrestricted"
     git: "local-only"
+    cpus: 4
+    memory_mb: 2048
     audit: false
 
 hardening:
@@ -514,10 +520,10 @@ Phase 5: Decoupled Image Manager, Distribution & Multi-Platform Expansion
 - **Goal:** Implement `internal/hardening` containing the host-side SNI/HTTP `CONNECT` egress proxy (`403 X-AgentBox-Block-Reason`), multi-mount `.git` read-only isolation (`--git=read-only` / `local-only`) and post-session symlink escape detection. Inject sandbox awareness rules into the guest's isolated global agent config (`~/.claude/CLAUDE.md`).
 - **Artifact:** Complete runtime containment—the agent knows its boundaries, `/workspace` stays clean of injected rule files and unauthorized pushes or network exfiltration fail cleanly.
 
-### Phase 4: Global Config Presets & Optional Agentic Diff Evaluator *(Nice-to-Have)*
+### Phase 4: Global Config Presets, VM Resource Sizing & Optional Agentic Diff Evaluator *(Nice-to-Have)*
 
-- **Goal:** Implement `~/.config/agentbox/config.yaml` profile loading (`internal/config`). Build the optional `internal/audit` package (`.gitignore`-aware SHA-256 manifest hashing and tool-disabled `claude` diff evaluation with `--audit` / `--no-audit` flags and `Ctrl+C` cancellation).
-- **Artifact:** End-to-end configurable security profiles with optional post-session diff auditing against deferred host execution.
+- **Goal:** Implement `~/.config/agentbox/config.yaml` profile loading (`internal/config`) including customizable micro-VM compute resources (`--cpus`, `--memory` / `cpus`, `memory_mb` for large repo builds and test suites). Build the optional `internal/audit` package (`.gitignore`-aware SHA-256 manifest hashing and tool-disabled `claude` diff evaluation with `--audit` / `--no-audit` flags and `Ctrl+C` cancellation).
+- **Artifact:** End-to-end configurable security and compute resource profiles with optional post-session diff auditing against deferred host execution.
 
 ### Phase 5: Decoupled Image Manager, Distribution & Multi-Platform Expansion
 

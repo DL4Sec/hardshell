@@ -3,13 +3,21 @@
 ## Architecture & Source of Truth
 - Full system design and threat model: `@docs/design.md`
 - Active phase checklist and execution state: `@docs/roadmap.md`
+- User-facing CLI reference and feature status: `@README.md`
 - `GuestBootSpec` is the single source of truth passed to the guest VM at boot. Do not pass ad-hoc environment flags across `internal/driver`, `internal/hardening`, or `internal/agent`.
 - Never inject `CLAUDE.md` or `AGENTS.md` into `/workspace`; inject boundary rules only into the guest's isolated home config directory.
 
 ## Build & Test Commands
-- Build binary: `go build -o bin/agentbox ./cmd/agentbox`
-- Run unit tests: `go test ./...`
-- Note on macOS Cgo (`code-hex/vz`): binaries using `Virtualization.framework` must be signed with `com.apple.security.virtualization` (`codesign --entitlements entitlements.plist --force -s - bin/agentbox`) before running.
+- Build & sign binary: `make build` (runs `go build -o bin/agentbox ./cmd/agentbox` and signs with `entitlements.plist`)
+- Build guest Alpine kernel & initramfs: `make guest` (runs `./guest/build_alpine.sh`)
+- Run unit & integration tests: `make test` (auto-signs test binaries via `scripts/sign_and_run.sh` for `Virtualization.framework`)
+- Note on macOS Cgo (`code-hex/vz`): binaries and test binaries using `Virtualization.framework` must be signed with `com.apple.security.virtualization` (`codesign --entitlements entitlements.plist --force -s - <binary>`) before running.
+
+## Documentation Sync & Hygiene
+- Keep `@README.md`, `@docs/design.md`, and `@docs/roadmap.md` strictly synchronized as the project evolves:
+  - When a phase item or feature is implemented, update its status in `@docs/roadmap.md` and move it from "Planned" to "Implemented" (along with any new CLI flags/usage) in `@README.md`.
+  - When architectural contracts, CLI flags, or configuration schemas change, update `@docs/design.md` and `@README.md` in the same task.
+  - Keep `@README.md` concise and user-facing (quickstart, current CLI flags, implemented vs. planned features); keep deep technical specifications and threat modeling in `@docs/design.md`.
 
 ## Coding Guardrails
 - Keep hypervisor-specific code strictly inside `internal/driver/` with build tags (`//go:build darwin`).

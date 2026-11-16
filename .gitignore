@@ -32,3 +32,8 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# AgentBox build outputs & guest image artifacts
+bin/
+guest/out/
+
