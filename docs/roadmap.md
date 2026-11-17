@@ -17,6 +17,15 @@
 - [x] Wire `agentbox run --claude`, `agentbox run --opencode`, `agentbox --claude`, `agentbox --opencode`, and `agentbox shell` in `cmd/agentbox/main.go`
 - [x] Verify interactive PTY rendering, `SIGWINCH` resizing, and isolated config persistence with unit and integration tests
 
+## Phase 3: Hardening Engine (SNI Egress Proxy, Git Isolation & Global Agent Rules)
+- [x] Implement `internal/hardening` (`HardeningEngine`, `NetworkPolicy`, `GitPolicy`)
+- [x] Implement host-side SNI/HTTP `CONNECT` egress proxy (`internal/hardening/network.go`) returning `HTTP/1.1 403 Forbidden` with `X-AgentBox-Block-Reason`
+- [x] Implement multi-mount `.git` read-only isolation (`--git=read-only|local-only|unrestricted`) and credential filtering (`internal/hardening/git.go`)
+- [x] Implement post-session workspace symlink escape scanner (`internal/hardening/filesystem.go`)
+- [x] Implement global sandbox boundary rule injection into isolated guest agent config (`internal/session/agent_rules.go`)
+- [x] Wire `VirtioNet` NAT attachment (`internal/driver/vz_darwin.go`), guest DHCP + gateway proxy routing (`guest/init/main.go`), and `--network` / `--git` CLI flags (`cmd/agentbox/main.go`)
+- [x] Verify SNI proxy allowlist/403 blocking, `.git` read-only mount enforcement, symlink escape detection, and global rule injection with unit and integration tests
+
 ## Future Phases (Tracked Enhancements)
 - [ ] **Configurable Micro-VM Compute Resources (Phase 4):** Support customizable vCPU count and RAM allocation via CLI flags (`--cpus`, `--memory`) and global profile presets (`cpus`, `memory_mb` in `~/.config/agentbox/config.yaml`) to handle heavy test suites and large repositories.
 - [ ] **Workspace-Scoped Chat History Filtering (Phase 4/5):** Scope or filter persisted agent chat histories (`~/.config/agentbox/agents/<id>`) per workspace/repository so unrelated project conversations are not exposed to the active session.

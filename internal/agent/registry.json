@@ -29,13 +29,23 @@
       "default_args": [],
       "config_dirs": [
         {
-          "host_path": "opencode",
+          "host_path": "config",
           "guest_path": "~/.config/opencode"
+        },
+        {
+          "host_path": "share",
+          "guest_path": "~/.local/share/opencode"
+        },
+        {
+          "host_path": "state",
+          "guest_path": "~/.local/state/opencode"
         }
       ],
       "env_vars": [
+        "OPENCODE_API_KEY",
         "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY"
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY"
       ],
       "default_env": {},
       "history_files": [

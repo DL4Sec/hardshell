@@ -15,4 +15,4 @@ test:
 	go test -v -exec "$(CURDIR)/scripts/sign_and_run.sh" ./...
 
 clean:
-	rm -rf bin guest/out
+	rm -rf bin guest/out "$(HOME)/.cache/agentbox/images"

@@ -223,3 +223,80 @@ func TestVZDriverInteractivePTYResizeAndAgentMounts(t *testing.T) {
 		t.Fatalf("unexpected persisted config content: %q", string(cfgBytes))
 	}
 }
+
+func TestVZDriverHardeningGitReadOnlyAndNetworkOffline(t *testing.T) {
+	assets := findTestAssets(t)
+	workDir := t.TempDir()
+	resolvedWorkDir, err := filepath.EvalSymlinks(workDir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(workDir): %v", err)
+	}
+
+	gitDir := filepath.Join(resolvedWorkDir, ".git")
+	if err := os.MkdirAll(gitDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll(.git): %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile(HEAD): %v", err)
+	}
+
+	drv, err := NewDriver()
+	if err != nil {
+		t.Fatalf("NewDriver: %v", err)
+	}
+
+	var stdout bytes.Buffer
+	if err := drv.AttachConsole(strings.NewReader(""), &stdout, &stdout); err != nil {
+		t.Fatalf("AttachConsole: %v", err)
+	}
+
+	mounts := []MountSpec{
+		{
+			Tag:       "workspace",
+			HostPath:  resolvedWorkDir,
+			GuestPath: "/workspace",
+			ReadOnly:  false,
+		},
+		{
+			Tag:       "workspace_git",
+			HostPath:  gitDir,
+			GuestPath: "/workspace/.git",
+			ReadOnly:  true,
+		},
+	}
+
+	spec := GuestBootSpec{
+		AgentBinary: "/bin/sh",
+		AgentArgs: []string{
+			"-c",
+			"echo ok > /workspace/allowed.txt && (echo evil > /workspace/.git/HEAD 2>&1 || echo GIT_RO_ENFORCED) && (ifconfig eth0 2>&1 || echo NET_OFFLINE_ENFORCED)",
+		},
+		WorkDir:        "/workspace",
+		GitMode:        "read-only",
+		NetworkEnabled: false,
+		Interactive:    false,
+		Mounts:         mounts,
+	}
+
+	if err := drv.Init(assets, mounts, spec); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if err := drv.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	exitCode, err := drv.Wait()
+	if err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	if exitCode != 0 {
+		t.Fatalf("expected exit code 0, got %d (out: %q)", exitCode, stdout.String())
+	}
+
+	outStr := stdout.String()
+	if !strings.Contains(outStr, "GIT_RO_ENFORCED") {
+		t.Fatalf("expected read-only .git mount enforcement, got %q", outStr)
+	}
+	if !strings.Contains(outStr, "NET_OFFLINE_ENFORCED") {
+		t.Fatalf("expected offline network enforcement (no eth0), got %q", outStr)
+	}
+}

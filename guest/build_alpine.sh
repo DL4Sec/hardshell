@@ -128,7 +128,26 @@ install_apk_into_rootfs() {
 	rm -f "${ROOTFS_DIR}/.PKGINFO" "${ROOTFS_DIR}/.SIGN."* "${ROOTFS_DIR}/.post-install" "${ROOTFS_DIR}/.pre-install" "${ROOTFS_DIR}/.trigger"
 }
 
-for main_pkg in ca-certificates-bundle libgcc libstdc++ ncurses-terminfo-base ncurses-libs readline bash pcre2; do
+for main_pkg in \
+	ca-certificates-bundle \
+	libgcc \
+	libstdc++ \
+	ncurses-terminfo-base \
+	libncursesw \
+	readline \
+	bash \
+	brotli-libs \
+	c-ares \
+	libunistring \
+	libidn2 \
+	nghttp2-libs \
+	libpsl \
+	zstd-libs \
+	libcurl \
+	curl \
+	libexpat \
+	pcre2 \
+	git; do
 	install_apk_into_rootfs "main" "${APKINDEX_MAIN}" "${main_pkg}"
 done
 install_apk_into_rootfs "community" "${APKINDEX_COMMUNITY}" "ripgrep"
@@ -148,6 +167,7 @@ if [[ -n "${KVER_DIR}" ]]; then
 		"kernel/drivers/char/hw_random" \
 		"kernel/drivers/net" \
 		"kernel/net/core" \
+		"kernel/net/packet" \
 		"kernel/net/vmw_vsock"; do
 		if [[ -d "${KVER_DIR}/${rel_dir}" ]]; then
 			mkdir -p "${DEST_MOD_DIR}/$(dirname "${rel_dir}")"
@@ -166,16 +186,19 @@ should_install_agent() {
 }
 
 resolve_npm_tarball() {
-	local pkg_name="$1"
-	local desired_ver="$2"
-	python3 - "${pkg_name}" "${desired_ver}" <<'PYEOF'
-import json, sys, urllib.request
+	local desired_ver="$1"
+	shift
+	python3 - "${desired_ver}" "$@" <<'PYEOF'
+import json, sys, urllib.request, urllib.parse
 
-pkg, ver = sys.argv[1], sys.argv[2]
+ver = sys.argv[1]
+pkgs = sys.argv[2:]
 urls = []
-if ver:
-    urls.append(f"https://registry.npmjs.org/{pkg}/{ver}")
-urls.append(f"https://registry.npmjs.org/{pkg}/latest")
+for pkg in pkgs:
+    enc_pkg = urllib.parse.quote(pkg, safe="@")
+    if ver:
+        urls.append(f"https://registry.npmjs.org/{enc_pkg}/{ver}")
+    urls.append(f"https://registry.npmjs.org/{enc_pkg}/latest")
 
 for url in urls:
     try:
@@ -183,8 +206,9 @@ for url in urls:
             data = json.load(resp)
             tarball = data.get("dist", {}).get("tarball", "")
             resolved_ver = data.get("version", "")
+            pkg_name = data.get("name", "")
             if tarball:
-                print(f"{resolved_ver}|{tarball}")
+                print(f"{pkg_name}@{resolved_ver}|{tarball}")
                 sys.exit(0)
     except Exception:
         continue
@@ -196,10 +220,10 @@ if should_install_agent "claude"; then
 	HOST_CLAUDE_VER="$(claude --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
 	echo "[build_alpine] Detected 'claude' on host (version: ${HOST_CLAUDE_VER:-unknown}); provisioning Linux musl binary..."
 	CLAUDE_NPM_PKG="@anthropic-ai/claude-code-linux-${NPM_ARCH}-musl"
-	CLAUDE_INFO="$(resolve_npm_tarball "${CLAUDE_NPM_PKG}" "${HOST_CLAUDE_VER}")"
-	CLAUDE_RESOLVED_VER="${CLAUDE_INFO%%|*}"
+	CLAUDE_INFO="$(resolve_npm_tarball "${HOST_CLAUDE_VER}" "${CLAUDE_NPM_PKG}")"
+	CLAUDE_RESOLVED="${CLAUDE_INFO%%|*}"
 	CLAUDE_TARBALL="${CLAUDE_INFO#*|}"
-	echo "[build_alpine] Downloading ${CLAUDE_NPM_PKG}@${CLAUDE_RESOLVED_VER}..."
+	echo "[build_alpine] Downloading ${CLAUDE_RESOLVED}..."
 	mkdir -p "${WORK_DIR}/claude-pkg"
 	curl -fsSL "${CLAUDE_TARBALL}" | tar -xz -C "${WORK_DIR}/claude-pkg"
 	cp "${WORK_DIR}/claude-pkg/package/claude" "${OUT_DIR}/toolchain/bin/claude"
@@ -212,11 +236,13 @@ fi
 if should_install_agent "opencode"; then
 	HOST_OPENCODE_VER="$(opencode --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
 	echo "[build_alpine] Detected 'opencode' on host (version: ${HOST_OPENCODE_VER:-unknown}); provisioning Linux musl binary..."
-	OPENCODE_NPM_PKG="opencode-linux-${NPM_ARCH}-musl"
-	OPENCODE_INFO="$(resolve_npm_tarball "${OPENCODE_NPM_PKG}" "${HOST_OPENCODE_VER}")"
-	OPENCODE_RESOLVED_VER="${OPENCODE_INFO%%|*}"
+	OPENCODE_INFO="$(resolve_npm_tarball "${HOST_OPENCODE_VER}" \
+		"@opencode/cli-linux-${NPM_ARCH}-musl" \
+		"@opencode-ai/cli-linux-${NPM_ARCH}-musl" \
+		"opencode-linux-${NPM_ARCH}-musl")"
+	OPENCODE_RESOLVED="${OPENCODE_INFO%%|*}"
 	OPENCODE_TARBALL="${OPENCODE_INFO#*|}"
-	echo "[build_alpine] Downloading ${OPENCODE_NPM_PKG}@${OPENCODE_RESOLVED_VER}..."
+	echo "[build_alpine] Downloading ${OPENCODE_RESOLVED}..."
 	mkdir -p "${WORK_DIR}/opencode-pkg"
 	curl -fsSL "${OPENCODE_TARBALL}" | tar -xz -C "${WORK_DIR}/opencode-pkg"
 	cp "${WORK_DIR}/opencode-pkg/package/bin/opencode" "${OUT_DIR}/toolchain/bin/opencode"

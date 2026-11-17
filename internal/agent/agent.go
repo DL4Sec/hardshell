@@ -89,6 +89,7 @@ func (p AgentProfile) Prepare(hostConfigRoot string, extraArgs []string, lookupE
 		if err := os.MkdirAll(hostDir, 0o700); err != nil {
 			return PreparedAgent{}, fmt.Errorf("create agent config dir %s: %w", hostDir, err)
 		}
+
 		guestDir := ExpandGuestPath(cfg.GuestPath)
 		tag := fmt.Sprintf("agent_%s_%d", p.ID, i)
 

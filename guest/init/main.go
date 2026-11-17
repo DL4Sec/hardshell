@@ -50,13 +50,13 @@ func runInit() int {
 	// 2. Configure hostname and loopback network interface (127.0.0.1) required by local agent servers
 	setupNetworkingAndHostname()
 
-	// 3. Load Virtio console and VirtioFS kernel modules if built as modules
+	// 3. Load Virtio console, VirtioFS, and VirtioNet kernel modules
 	loadKernelModules()
 
-	// 3. Rebind stdio to /dev/hvc0 in raw mode so hvc0 is a clean 8-bit pipe
+	// 4. Rebind stdio to /dev/hvc0 in raw mode so hvc0 is a clean 8-bit pipe
 	bindConsoleRaw("/dev/hvc0")
 
-	// 4. Parse GuestBootSpec from /proc/cmdline
+	// 5. Parse GuestBootSpec from /proc/cmdline
 	cmdlineBytes, err := os.ReadFile("/proc/cmdline")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[agentbox-init] failed to read /proc/cmdline: %v\n", err)
@@ -67,6 +67,14 @@ func runInit() int {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[agentbox-init] invalid boot spec: %v\n", err)
 		return 1
+	}
+
+	// 5b. Bring up eth0 via DHCP when NetworkEnabled is true and resolve host gateway IP
+	gatewayIP := "192.168.64.1"
+	if spec.NetworkEnabled {
+		if gw := configureGuestNetwork(); gw != "" {
+			gatewayIP = gw
+		}
 	}
 
 	// 5. Mount VirtioFS shares (defaulting to /workspace if Mounts is empty)
@@ -132,10 +140,13 @@ func runInit() int {
 		_ = os.Setenv(k, v)
 	}
 	if spec.HTTPProxy != "" {
-		_ = os.Setenv("HTTP_PROXY", spec.HTTPProxy)
-		_ = os.Setenv("HTTPS_PROXY", spec.HTTPProxy)
-		_ = os.Setenv("http_proxy", spec.HTTPProxy)
-		_ = os.Setenv("https_proxy", spec.HTTPProxy)
+		resolvedProxy := strings.ReplaceAll(spec.HTTPProxy, "host.agentbox.internal", gatewayIP)
+		_ = os.Setenv("HTTP_PROXY", resolvedProxy)
+		_ = os.Setenv("HTTPS_PROXY", resolvedProxy)
+		_ = os.Setenv("http_proxy", resolvedProxy)
+		_ = os.Setenv("https_proxy", resolvedProxy)
+		_ = os.Setenv("NO_PROXY", "localhost,127.0.0.1,::1")
+		_ = os.Setenv("no_proxy", "localhost,127.0.0.1,::1")
 	}
 
 	workDir := spec.WorkDir
@@ -329,6 +340,48 @@ func setupNetworkingAndHostname() {
 	}
 }
 
+func configureGuestNetwork() string {
+	// macOS Virtualization.framework NAT (vmnet) is IPv4-only; disable IPv6 on eth0
+	// so getaddrinfo/Bun never attempts unreachable IPv6 AAAA connections.
+	_ = os.WriteFile("/proc/sys/net/ipv6/conf/default/disable_ipv6", []byte("1\n"), 0o644)
+	_ = os.WriteFile("/proc/sys/net/ipv6/conf/eth0/disable_ipv6", []byte("1\n"), 0o644)
+
+	if _, err := os.Stat("/sbin/ifconfig"); err == nil {
+		_ = exec.Command("/sbin/ifconfig", "eth0", "up").Run()
+	}
+	if _, err := os.Stat("/sbin/udhcpc"); err == nil {
+		_ = exec.Command("/sbin/udhcpc", "-i", "eth0", "-n", "-q", "-T", "1", "-t", "3").Run()
+	}
+	gw := parseDefaultGatewayIP("/proc/net/route")
+	if gw == "" {
+		gw = "192.168.64.1"
+	}
+	hostsEntry := fmt.Sprintf("127.0.0.1\tlocalhost agentbox\n::1\t\tlocalhost ip6-localhost ip6-loopback\n%s\thost.agentbox.internal\n", gw)
+	_ = os.WriteFile("/etc/hosts", []byte(hostsEntry), 0o644)
+	return gw
+}
+
+func parseDefaultGatewayIP(routeFile string) string {
+	data, err := os.ReadFile(routeFile)
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 3 && fields[1] == "00000000" && len(fields[2]) == 8 {
+			val, err := strconv.ParseUint(fields[2], 16, 32)
+			if err == nil && val != 0 {
+				b0 := byte(val & 0xff)
+				b1 := byte((val >> 8) & 0xff)
+				b2 := byte((val >> 16) & 0xff)
+				b3 := byte((val >> 24) & 0xff)
+				return fmt.Sprintf("%d.%d.%d.%d", b0, b1, b2, b3)
+			}
+		}
+	}
+	return ""
+}
+
 func linkToolchainBinaries(srcDir, dstDir string) {
 	entries, err := os.ReadDir(srcDir)
 	if err != nil {
@@ -348,7 +401,7 @@ func linkToolchainBinaries(srcDir, dstDir string) {
 
 func loadKernelModules() {
 	if _, err := os.Stat("/sbin/modprobe"); err == nil {
-		for _, mod := range []string{"fuse", "virtiofs", "virtio-rng", "virtio_net"} {
+		for _, mod := range []string{"fuse", "virtiofs", "virtio-rng", "af_packet", "virtio_net"} {
 			_ = exec.Command("/sbin/modprobe", "-q", mod).Run()
 		}
 	}

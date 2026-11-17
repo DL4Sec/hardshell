@@ -12,17 +12,18 @@ const KernelSpecParam = "agentbox.spec"
 
 // GuestBootSpec is the single source of truth passed to the guest VM at boot.
 type GuestBootSpec struct {
-	AgentBinary string            `json:"agent_binary"`
-	AgentArgs   []string          `json:"agent_args"`
-	WorkDir     string            `json:"work_dir"`
-	Env         map[string]string `json:"env"`
-	GitMode     string            `json:"git_mode"` // "read-only", "local-only", "unrestricted"
-	HTTPProxy   string            `json:"http_proxy"`
-	Interactive bool              `json:"interactive"`
-	Mounts      []MountSpec       `json:"mounts,omitempty"`
-	Symlinks    map[string]string `json:"symlinks,omitempty"` // LinkPath -> TargetPath inside guest
-	Rows        uint16            `json:"rows,omitempty"`
-	Cols        uint16            `json:"cols,omitempty"`
+	AgentBinary    string            `json:"agent_binary"`
+	AgentArgs      []string          `json:"agent_args"`
+	WorkDir        string            `json:"work_dir"`
+	Env            map[string]string `json:"env"`
+	GitMode        string            `json:"git_mode"` // "read-only", "local-only", "unrestricted"
+	HTTPProxy      string            `json:"http_proxy"`
+	NetworkEnabled bool              `json:"network_enabled"`
+	Interactive    bool              `json:"interactive"`
+	Mounts         []MountSpec       `json:"mounts,omitempty"`
+	Symlinks       map[string]string `json:"symlinks,omitempty"` // LinkPath -> TargetPath inside guest
+	Rows           uint16            `json:"rows,omitempty"`
+	Cols           uint16            `json:"cols,omitempty"`
 }
 
 // EncodeKernelParam serializes GuestBootSpec into a base64-encoded JSON string

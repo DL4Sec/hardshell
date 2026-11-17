@@ -11,9 +11,13 @@ Autonomous coding agents execute arbitrary shell commands, install third-party d
 ## High-Level Architecture
 
 - **Host Orchestrator (`cmd/agentbox`)**: Compiles a single `GuestBootSpec` payload, resolves declarative agent profiles (`internal/agent`), and manages raw terminal (`termios`) + `SIGWINCH` resize sessions (`internal/session`).
-- **Pluggable Hypervisor Driver (`internal/driver`)**: Boots an ephemeral Alpine Linux 6.12 kernel + minimal initramfs (`<500ms`) with VirtioFS directory sharing and dual VirtioConsole channels (`hvc0` raw PTY stream + `hvc1` bidirectional control & exit-code pipe).
-- **Host-Matched Agent Toolchain (`guest/build_alpine.sh`)**: Automatically detects which supported coding agents (`claude`, `opencode`) are installed on the developer's host and provisions matching standalone Linux `musl` binaries into a read-only `/opt/agentbox` VirtioFS share—keeping the core initramfs lightweight (`~12 MB`) and boot time under `450ms`.
-- **Custom Static `/init` (`guest/init`)**: Minimal Go PID 1 binary inside the guest that mounts dynamic VirtioFS shares (`/workspace`, `/opt/agentbox`, `/root/.claude`, `/root/.config/opencode`), wires persistent history symlinks, allocates a real Linux pseudo-terminal (`/dev/ptmx` -> `/dev/pts/0`), and powers off cleanly.
+- **Unified Hardening Engine (`internal/hardening`)**:
+  - **Host SNI / HTTP `CONNECT` Egress Proxy (`network.go`)**: Enforces domain allowlists (`--network=agent-only`), inspects HTTP `CONNECT` and TLS `ClientHello` SNI, and immediately rejects untrusted domains with `HTTP/1.1 403 Forbidden (X-AgentBox-Block-Reason: Egress domain untrusted)`.
+  - **Git Multi-Mount & Credential Isolation (`git.go`)**: Overlays a separate read-only VirtioFS mount onto `/workspace/.git` (`--git=read-only`) and withholds host SSH/Git credentials.
+  - **Filesystem Symlink Scanner (`filesystem.go`)**: Scans `/workspace` on session teardown to detect and warn on any symlinks resolving outside the workspace boundary.
+- **Global Agent Boundary Rules (`internal/session/agent_rules.go`)**: Injects sandbox awareness and anti-prompt-injection rules into the guest's isolated agent config (`~/.claude/CLAUDE.md`, `~/.config/opencode/AGENTS.md`) without ever dirtying `/workspace`.
+- **Pluggable Hypervisor Driver (`internal/driver`)**: Boots an ephemeral Alpine Linux 6.12 kernel + minimal initramfs (`<500ms`) with VirtioFS directory sharing, conditional `VirtioNet` NAT attachment, and dual VirtioConsole channels (`hvc0` raw PTY stream + `hvc1` bidirectional control & exit-code pipe).
+- **Host-Matched Agent Toolchain (`guest/build_alpine.sh`)**: Automatically detects which supported coding agents (`claude`, `opencode`) are installed on the developer's host and provisions matching standalone Linux `musl` binaries into a read-only `/opt/agentbox` VirtioFS share.
 
 ## Quickstart (macOS)
 
@@ -23,7 +27,7 @@ Autonomous coding agents execute arbitrary shell commands, install third-party d
 - `curl`, `python3`, and Xcode Command Line Tools (`codesign`)
 
 ### 1. Build the Guest Alpine Kernel, Initramfs & Agent Toolchain
-Downloads and verifies official Alpine Linux 3.21 packages, provisions Linux `musl` binaries for agents installed on your host (`claude`, `opencode`), compiles the static Linux `/init`, and caches the assets in `~/.cache/agentbox/images/`:
+Downloads and verifies official Alpine Linux 3.21 packages, provisions Linux `musl` binaries matching the agents installed on your host (`claude`, `opencode`), compiles the static Linux `/init`, and caches the assets in `~/.cache/agentbox/images/`:
 ```bash
 make guest
 ```
@@ -36,11 +40,14 @@ make build
 
 ### 3. Run Claude Code, OpenCode, or an Interactive Shell
 ```bash
-# Launch Claude Code interactively inside the micro-VM
+# Launch Claude Code (defaults: --network=agent-only --git=read-only)
 ./bin/agentbox --claude
 
-# Launch OpenCode interactively inside the micro-VM
+# Launch OpenCode (automatically seeds OpenCode Go auth.json & model.json into isolated storage)
 ./bin/agentbox --opencode
+
+# Override network and git policies explicitly
+./bin/agentbox run --opencode --network=agent-only --git=local-only
 
 # Open an interactive shell inside /workspace
 ./bin/agentbox shell
@@ -55,9 +62,9 @@ make build
 Usage:
   agentbox --claude [agent-args...]
   agentbox --opencode [agent-args...]
-  agentbox run [--claude | --opencode | --agent=<id>] [--dir <path>] [-- <args...>]
-  agentbox run [-i] [--dir <path>] -- <command> [args...]
-  agentbox shell [--dir <path>]
+  agentbox run [--claude | --opencode | --agent=<id>] [--network=<agent-only|offline|unrestricted>] [--git=<read-only|local-only|unrestricted>] [--dir <path>] [-- <args...>]
+  agentbox run [-i] [--network=...] [--git=...] [--dir <path>] -- <command> [args...]
+  agentbox shell [--network=...] [--git=...] [--dir <path>]
   agentbox version
 ```
 
@@ -66,6 +73,8 @@ Usage:
 | `--claude` | — | Launch Claude Code with isolated `~/.config/agentbox/agents/claude` persistence. |
 | `--opencode` | — | Launch OpenCode with isolated `~/.config/agentbox/agents/opencode` persistence. |
 | `--agent <id>` | — | Launch a registered coding agent (`claude`, `opencode`). |
+| `--network <mode>` | `agent-only` | Outbound network policy: `agent-only` (SNI allowlist proxy), `offline` (no NIC), or `unrestricted`. |
+| `--git <mode>` | `read-only` | Git policy: `read-only` (`.git` RO mount), `local-only` (`.git` RW, no remote creds), or `unrestricted`. |
 | `-i`, `--interactive` | `false` (`true` for agents/`shell`) | Allocate a guest PTY (`/dev/pts/0`), enable host raw TTY mode, and forward `SIGWINCH`. |
 | `--dir <path>` | `.` | Host directory mounted read-write at `/workspace` inside the guest VM. |
 | `--kernel <path>` | `~/.cache/agentbox/images/vmlinuz` | Override path to the guest Linux kernel image. |
@@ -73,18 +82,18 @@ Usage:
 
 ## Feature Status & Roadmap
 
-### Implemented (Phases 1 & 2)
+### Implemented (Phases 1, 2 & 3)
 - [x] **Micro-VM Lifecycle Engine (`internal/driver`)**: `HypervisorDriver` interface and macOS `Virtualization.framework` backend (`vz_darwin.go`).
 - [x] **Unified `GuestBootSpec`**: Base64-encoded JSON boot specification passed via kernel command line and decoded by PID 1.
-- [x] **Custom Static Go `/init` & Alpine Pipeline (`guest/`)**: Sub-500ms boot (`~430ms` end-to-end), dynamic VirtioFS mounting, clean unmount/sync, and exact exit-code propagation.
+- [x] **Custom Static Go `/init` & Alpine Pipeline (`guest/`)**: Sub-500ms boot, dynamic VirtioFS mounting, DHCP + gateway routing, clean unmount/sync, and exact exit-code propagation.
 - [x] **Interactive PTY & `SIGWINCH` Forwarding (`internal/session`, `guest/init`)**: Host `termios` raw mode, guest `/dev/ptmx` pseudo-terminal allocation, and real-time window resize propagation over `/dev/hvc1`.
-- [x] **Declarative Agent Registry (`internal/agent`)**: Embedded `registry.json` (`claude`, `opencode`), isolated `~/.config/agentbox/agents/<id>` VirtioFS mounts, persistent history file symlinking (`~/.claude.json`, `~/.opencode_history`), strict environment variable allowlisting, and host-matched agent binary provisioning.
-
-### Planned Roadmap
-- [ ] **Phase 3 — Security Hardening Engine (`internal/hardening`)**:
-  - Host-side SNI / HTTP `CONNECT` egress proxy (`--network=agent-only|offline|unrestricted`) returning `HTTP 403 (X-AgentBox-Block-Reason)`.
+- [x] **Declarative Agent Registry (`internal/agent`)**: Embedded `registry.json` (`claude`, `opencode`), isolated `~/.config/agentbox/agents/<id>` VirtioFS mounts, initial auth/config seeding (`auth.json`, `model.json`, `opencode.jsonc`, `settings.json`), persistent history symlinking, and host-matched agent binary provisioning.
+- [x] **Security Hardening Engine (`internal/hardening`, `internal/session/agent_rules.go`)**:
+  - Host-side SNI / HTTP `CONNECT` egress proxy (`--network=agent-only|offline|unrestricted`) returning `HTTP/1.1 403 Forbidden (X-AgentBox-Block-Reason: Egress domain untrusted)`.
   - Multi-mount `.git` protection (`--git=read-only|local-only|unrestricted`) and post-session workspace symlink escape scanner.
   - Global boundary rule injection into the guest's isolated agent config (`~/.claude/CLAUDE.md`, `~/.config/opencode/AGENTS.md`) without dirtying `/workspace`.
+
+### Planned Roadmap
 - [ ] **Phase 4 — Global Config Presets, VM Resource Sizing & Post-Session Audit (`internal/config`, `internal/audit`)**:
   - `~/.config/agentbox/config.yaml` profile presets (`agent-only`, `strict`, `permissive`).
   - Customizable micro-VM compute resources (`--cpus`, `--memory` / `cpus`, `memory_mb`) for large repositories and heavy test suites.
@@ -99,6 +108,9 @@ Usage:
 ```bash
 # Run unit + Virtualization.framework integration tests (auto-signs test binaries)
 make test
+
+# Remove build outputs and cached guest images
+make clean
 ```
 
 For the full threat model and subsystem architecture, see [`docs/design.md`](docs/design.md) and [`docs/roadmap.md`](docs/roadmap.md).

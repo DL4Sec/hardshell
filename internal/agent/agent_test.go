@@ -75,8 +75,11 @@ func TestLoadDefaultRegistryAndPrepare(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Prepare(opencode): %v", err)
 	}
-	if len(prepOpenCode.Mounts) != 1 || prepOpenCode.Mounts[0].GuestPath != "/root/.config/opencode" {
+	if len(prepOpenCode.Mounts) != 3 || prepOpenCode.Mounts[0].GuestPath != "/root/.config/opencode" {
 		t.Fatalf("unexpected opencode mounts: %+v", prepOpenCode.Mounts)
+	}
+	if prepOpenCode.Mounts[1].GuestPath != "/root/.local/share/opencode" || prepOpenCode.Mounts[2].GuestPath != "/root/.local/state/opencode" {
+		t.Fatalf("expected share and state mounts for opencode, got: %+v", prepOpenCode.Mounts)
 	}
 	if prepOpenCode.Env["OPENAI_API_KEY"] != "sk-openai-test" || prepOpenCode.Env["ANTHROPIC_API_KEY"] != "sk-ant-test" {
 		t.Fatalf("unexpected opencode env: %+v", prepOpenCode.Env)
