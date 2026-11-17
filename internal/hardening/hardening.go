@@ -56,7 +56,7 @@ func ParseGitPolicy(val string) (GitPolicy, error) {
 
 // HardeningEngine centralizes network, Git, and filesystem security enforcement.
 type HardeningEngine interface {
-	StartEgressProxy(policy NetworkPolicy, allowedDomains []string) (proxyAddr string, cleanup func(), err error)
+	StartEgressProxy(policy NetworkPolicy, allowedDomains, blockedDomains []string) (proxyAddr string, cleanup func(), err error)
 	BuildMounts(gitPolicy GitPolicy, workspacePath string, extraMounts []driver.MountSpec) ([]driver.MountSpec, error)
 	BuildGuestBootSpec(prepared agent.PreparedAgent, gitPolicy GitPolicy, networkPolicy NetworkPolicy, proxyAddr string, mounts []driver.MountSpec) (driver.GuestBootSpec, error)
 	VerifyWorkspaceSymlinks(workspacePath string) ([]string, error)

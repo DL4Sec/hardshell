@@ -17,6 +17,8 @@ const (
 	BlockReasonHeader = "X-AgentBox-Block-Reason"
 	// BlockReasonValue is the standard reason value surfaced to coding agents.
 	BlockReasonValue = "Egress domain untrusted"
+	// BlockReasonPolicyValue is surfaced when a domain matches the egress denylist.
+	BlockReasonPolicyValue = "Egress domain blocked by policy"
 	// GatewayPlaceholderHost is substituted by /init with the discovered vmnet gateway IP.
 	GatewayPlaceholderHost = "host.agentbox.internal"
 )
@@ -49,22 +51,57 @@ var DefaultAllowedDomains = []string{
 	"dl-cdn.alpinelinux.org",
 }
 
+// DefaultBlockedDomains lists domains refused under --network=agent-only even when
+// they match DefaultAllowedDomains. The denylist is checked before the allowlist.
+var DefaultBlockedDomains = []string{
+	// claude.ai connector proxy (Atlassian, Slack, ... on the user's claude.ai account).
+	// Connector traffic routes through it, per code.claude.com/docs/en/network-config.md,
+	// so without this entry the "anthropic.com" allowlist suffix would let a sandboxed
+	// agent reach third-party SaaS. Pairs with the disableClaudeAiConnectors override.
+	"mcp-proxy.anthropic.com",
+}
+
+// egressRules is the normalized allow/deny configuration of a running proxy.
+type egressRules struct {
+	allow []string
+	deny  []string
+}
+
+// check returns "" when host may be reached, or the block reason value otherwise.
+func (r egressRules) check(host string) string {
+	if IsDomainBlocked(host, r.deny) {
+		return BlockReasonPolicyValue
+	}
+	if !IsDomainAllowed(host, r.allow) {
+		return BlockReasonValue
+	}
+	return ""
+}
+
+func normalizeDomains(domains []string) []string {
+	out := make([]string, 0, len(domains))
+	for _, d := range domains {
+		trimmed := strings.ToLower(strings.TrimSpace(d))
+		if trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
 // StartEgressProxy starts the host-side SNI/HTTP CONNECT egress proxy when policy == NetworkAgentOnly.
-func (e *Engine) StartEgressProxy(policy NetworkPolicy, allowedDomains []string) (string, func(), error) {
+// Empty allowedDomains/blockedDomains fall back to DefaultAllowedDomains/DefaultBlockedDomains.
+func (e *Engine) StartEgressProxy(policy NetworkPolicy, allowedDomains, blockedDomains []string) (string, func(), error) {
 	if policy != NetworkAgentOnly {
 		return "", func() {}, nil
 	}
 	if len(allowedDomains) == 0 {
 		allowedDomains = DefaultAllowedDomains
 	}
-
-	normDomains := make([]string, 0, len(allowedDomains))
-	for _, d := range allowedDomains {
-		trimmed := strings.ToLower(strings.TrimSpace(d))
-		if trimmed != "" {
-			normDomains = append(normDomains, trimmed)
-		}
+	if len(blockedDomains) == 0 {
+		blockedDomains = DefaultBlockedDomains
 	}
+	rules := egressRules{allow: normalizeDomains(allowedDomains), deny: normalizeDomains(blockedDomains)}
 
 	ln, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
@@ -84,10 +121,10 @@ func (e *Engine) StartEgressProxy(policy NetworkPolicy, allowedDomains []string)
 				return
 			}
 			if r.Method == http.MethodConnect {
-				handleConnectTunnel(w, r, normDomains)
+				handleConnectTunnel(w, r, rules)
 				return
 			}
-			handlePlainHTTPProxy(w, r, normDomains)
+			handlePlainHTTPProxy(w, r, rules)
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -108,10 +145,10 @@ func (e *Engine) StartEgressProxy(policy NetworkPolicy, allowedDomains []string)
 	return proxyURL, cleanup, nil
 }
 
-func handleConnectTunnel(w http.ResponseWriter, r *http.Request, allowlist []string) {
+func handleConnectTunnel(w http.ResponseWriter, r *http.Request, rules egressRules) {
 	host := extractHostname(r.Host)
-	if !IsDomainAllowed(host, allowlist) {
-		writeBlockedResponse(w, host)
+	if reason := rules.check(host); reason != "" {
+		writeBlockedResponse(w, host, reason)
 		return
 	}
 
@@ -138,7 +175,7 @@ func handleConnectTunnel(w http.ResponseWriter, r *http.Request, allowlist []str
 	_ = clientConn.SetReadDeadline(time.Time{})
 
 	if sniHost := extractTLSSNI(peeked); sniHost != "" {
-		if !IsDomainAllowed(sniHost, allowlist) {
+		if rules.check(sniHost) != "" {
 			return
 		}
 	}
@@ -173,13 +210,13 @@ func handleConnectTunnel(w http.ResponseWriter, r *http.Request, allowlist []str
 	wg.Wait()
 }
 
-func handlePlainHTTPProxy(w http.ResponseWriter, r *http.Request, allowlist []string) {
+func handlePlainHTTPProxy(w http.ResponseWriter, r *http.Request, rules egressRules) {
 	host := extractHostname(r.URL.Host)
 	if host == "" {
 		host = extractHostname(r.Host)
 	}
-	if !IsDomainAllowed(host, allowlist) {
-		writeBlockedResponse(w, host)
+	if reason := rules.check(host); reason != "" {
+		writeBlockedResponse(w, host, reason)
 		return
 	}
 
@@ -201,11 +238,17 @@ func handlePlainHTTPProxy(w http.ResponseWriter, r *http.Request, allowlist []st
 	_, _ = io.Copy(w, resp.Body)
 }
 
-func writeBlockedResponse(w http.ResponseWriter, host string) {
-	w.Header().Set(BlockReasonHeader, BlockReasonValue)
+func writeBlockedResponse(w http.ResponseWriter, host, reason string) {
+	w.Header().Set(BlockReasonHeader, reason)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
-	_, _ = fmt.Fprintf(w, "[AgentBox] Egress to domain %q is blocked by security policy (%s: %s)\n", host, BlockReasonHeader, BlockReasonValue)
+	_, _ = fmt.Fprintf(w, "[AgentBox] Egress to domain %q is blocked by security policy (%s: %s)\n", host, BlockReasonHeader, reason)
+}
+
+// IsDomainBlocked checks if host matches an entry in blocklist, using the same
+// exact / "*." wildcard / subdomain-suffix semantics as IsDomainAllowed.
+func IsDomainBlocked(host string, blocklist []string) bool {
+	return IsDomainAllowed(host, blocklist)
 }
 
 // IsDomainAllowed checks if host matches an exact entry or wildcard/subdomain entry in allowlist.

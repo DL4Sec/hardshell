@@ -14,15 +14,49 @@ const guestHomeDir = "/root"
 
 // AgentProfile defines the declarative specification for a supported coding agent.
 type AgentProfile struct {
-	ID            string            `json:"id"`
-	Name          string            `json:"name"`
-	Binary        string            `json:"binary"`
-	DefaultArgs   []string          `json:"default_args"`
-	ConfigDirs    []ConfigMapping   `json:"config_dirs"`
-	EnvVars       []string          `json:"env_vars"`
-	DefaultEnv    map[string]string `json:"default_env,omitempty"`
-	HistoryFiles  []string          `json:"history_files"`
-	GlobalRuleRel string            `json:"global_rule_rel"`
+	ID              string            `json:"id"`
+	Name            string            `json:"name"`
+	Binary          string            `json:"binary"`
+	DefaultArgs     []string          `json:"default_args"`
+	ConfigDirs      []ConfigMapping   `json:"config_dirs"`
+	EnvVars         []string          `json:"env_vars"`
+	DefaultEnv      map[string]string `json:"default_env,omitempty"`
+	HistoryFiles    []string          `json:"history_files"`
+	GlobalRuleRel   string            `json:"global_rule_rel"`
+	HostCredentials *HostCredentials  `json:"host_credentials,omitempty"`
+	HostSync        []HostSyncRule    `json:"host_sync,omitempty"`
+}
+
+// HostCredentials describes where the host agent keeps its login and where the
+// guest expects it. On macOS KeychainService is tried first, then HostFile.
+type HostCredentials struct {
+	KeychainService string `json:"keychain_service,omitempty"`
+	HostFile        string `json:"host_file"`
+	GuestFile       string `json:"guest_file"`
+}
+
+// HostSyncRule copies the allowlisted top-level Keys of a host JSON file into the
+// guest-backing copy of GuestFile. Keys ["*"] copies every host key except
+// ExcludeKeys. Defaults are deep-filled only where missing.
+// RestrictedNetworkOverrides are forced when the network policy is restricted
+// (agent-only, offline) and removed again under unrestricted unless the host
+// sets them, so a value persisted by a previous restricted run never leaks.
+type HostSyncRule struct {
+	HostFile                   string         `json:"host_file"`
+	GuestFile                  string         `json:"guest_file"`
+	Keys                       []string       `json:"keys"`
+	ExcludeKeys                []string       `json:"exclude_keys,omitempty"`
+	Defaults                   map[string]any `json:"defaults,omitempty"`
+	RestrictedNetworkOverrides map[string]any `json:"restricted_network_overrides,omitempty"`
+}
+
+// syncAllKeys is the Keys wildcard selecting every host key not in ExcludeKeys.
+const syncAllKeys = "*"
+
+// PrepareOptions carries launch-time policy that affects agent preparation.
+type PrepareOptions struct {
+	// RestrictedNetwork is true for --network=agent-only and --network=offline.
+	RestrictedNetwork bool
 }
 
 // ConfigMapping maps an isolated host directory under ~/.config/agentbox/agents/<id>/
@@ -40,6 +74,8 @@ type PreparedAgent struct {
 	Env      map[string]string
 	Mounts   []driver.MountSpec
 	Symlinks map[string]string
+	// Warnings are non-fatal issues (e.g. host login not found) to show the user.
+	Warnings []string
 }
 
 // ExpandGuestPath converts a leading "~/" to the guest root home directory ("/root/").
@@ -64,7 +100,7 @@ func DefaultHostConfigRoot() (string, error) {
 
 // Prepare provisions isolated host storage under <hostConfigRoot>/agents/<id>/,
 // constructs VirtioFS MountSpecs, maps HistoryFiles symlinks, and filters host environment variables.
-func (p AgentProfile) Prepare(hostConfigRoot string, extraArgs []string, lookupEnv func(string) (string, bool)) (PreparedAgent, error) {
+func (p AgentProfile) Prepare(hostConfigRoot string, extraArgs []string, lookupEnv func(string) (string, bool), opts PrepareOptions) (PreparedAgent, error) {
 	if hostConfigRoot == "" {
 		var err error
 		hostConfigRoot, err = DefaultHostConfigRoot()
@@ -107,6 +143,8 @@ func (p AgentProfile) Prepare(hostConfigRoot string, extraArgs []string, lookupE
 	}
 
 	symlinks := make(map[string]string)
+	// historyHostFiles maps guest history paths (e.g. /root/.claude.json) to their host backing files.
+	historyHostFiles := make(map[string]string)
 	if primaryHostDir != "" && len(p.HistoryFiles) > 0 {
 		stateHostDir := filepath.Join(primaryHostDir, ".agentbox-state")
 		if err := os.MkdirAll(stateHostDir, 0o700); err != nil {
@@ -128,6 +166,24 @@ func (p AgentProfile) Prepare(hostConfigRoot string, extraArgs []string, lookupE
 				}
 			}
 			symlinks[guestLinkPath] = path.Join(stateGuestDir, baseName)
+			historyHostFiles[guestLinkPath] = hostTargetFile
+		}
+	}
+
+	var warnings []string
+	if p.HostCredentials != nil || len(p.HostSync) > 0 {
+		hostHome, err := resolveHostHome(lookupEnv)
+		if err != nil {
+			return PreparedAgent{}, err
+		}
+		resolve := func(guestFile string) (string, error) {
+			return guestToHostPath(guestFile, mounts, historyHostFiles)
+		}
+		if p.HostCredentials != nil {
+			warnings = append(warnings, forwardHostCredentials(*p.HostCredentials, hostHome, resolve)...)
+		}
+		for _, rule := range p.HostSync {
+			warnings = append(warnings, syncHostState(rule, hostHome, resolve, opts.RestrictedNetwork)...)
 		}
 	}
 
@@ -152,5 +208,6 @@ func (p AgentProfile) Prepare(hostConfigRoot string, extraArgs []string, lookupE
 		Env:      env,
 		Mounts:   mounts,
 		Symlinks: symlinks,
+		Warnings: warnings,
 	}, nil
 }

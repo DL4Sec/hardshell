@@ -159,6 +159,7 @@ All security policies governing network connectivity, Git interactions and files
 To keep v1 simple and avoid TLS man-in-the-middle (MITM) certificate installation inside the guest image, egress filtering operates as a **SNI-aware HTTP/HTTPS `CONNECT` proxy** running on the host:
 
 - **`--network=agent-only`** *(Default)*: Routes guest `HTTP_PROXY` / `HTTPS_PROXY` traffic through the host proxy. For HTTPS `CONNECT` tunnels, the proxy inspects the target domain against the allowlist (`api.anthropic.com`, `api.openai.com`, `registry.npmjs.org`, `pypi.org`). Blocked domains receive an immediate `HTTP/1.1 403 Forbidden` response with the header `X-AgentBox-Block-Reason: Egress domain untrusted` *before* TLS negotiation begins.
+  - **Egress denylist (`DefaultBlockedDomains`).** The denylist is checked before the allowlist, both on the `CONNECT` host and on the TLS SNI. A match gets `403` with `X-AgentBox-Block-Reason: Egress domain blocked by policy`. Today it contains `mcp-proxy.anthropic.com`. Per Claude Code's network-config docs, all **claude.ai connector** traffic (Atlassian, Slack, ... on the user's claude.ai account) goes through that host, and the `anthropic.com` allowlist suffix would otherwise let a sandboxed agent reach third-party SaaS with the forwarded login. This host-side block can't be bypassed from the guest, even by a root agent. The guest-side `disableClaudeAiConnectors` override (§4.8) keeps connectors out of `/mcp`.
 - **`--network=offline`**: Completely disables VM network interfaces (`VirtioNet`) for zero-egress offline operations.
 - **`--network=unrestricted`**: Allows unrestricted outbound traffic.
 - **Host-Side API Key Injection *(Nice-to-Have)*:** In a future enhancement, the proxy can inject real `x-api-key` / `Authorization` headers for whitelisted LLM endpoints while passing a placeholder token (`ANTHROPIC_API_KEY=agentbox-proxy-managed`) into the VM, preventing malicious scripts from reading real keys from process memory.
@@ -301,13 +302,52 @@ type AgentProfile struct {
     EnvVars       []string        `json:"env_vars"`       // Environment variable keys passed through
     HistoryFiles  []string        `json:"history_files"`  // Session history file persistence
     GlobalRuleRel string          `json:"global_rule_rel"`// Relative path inside ConfigDirs[0] (e.g. "CLAUDE.md")
+    DefaultEnv      map[string]string `json:"default_env,omitempty"`      // Static guest env (e.g. DISABLE_AUTOUPDATER=1)
+    HostCredentials *HostCredentials  `json:"host_credentials,omitempty"` // Host login forwarded into the guest
+    HostSync        []HostSyncRule    `json:"host_sync,omitempty"`        // Host config keys mirrored into the guest
 }
 
 type ConfigMapping struct {
     HostPath  string `json:"host_path"`  // Path inside ~/.config/agentbox/agents/<id>/
     GuestPath string `json:"guest_path"` // Target home path inside VM
 }
+
+type HostCredentials struct {
+    KeychainService string `json:"keychain_service,omitempty"` // macOS Keychain generic-password service
+    HostFile        string `json:"host_file"`                  // Host credentials file (Linux/Windows, macOS fallback)
+    GuestFile       string `json:"guest_file"`                 // Guest path; must be backed by a ConfigDirs mount
+}
+
+type HostSyncRule struct {
+    HostFile  string         `json:"host_file"`          // Host JSON file (~ = host home)
+    GuestFile string         `json:"guest_file"`         // Guest path backed by a ConfigDirs mount or HistoryFiles entry
+    Keys        []string       `json:"keys"`                   // Top-level keys copied host -> guest; ["*"] = all host keys
+    ExcludeKeys []string       `json:"exclude_keys,omitempty"` // Never copied (applies to both modes)
+    Defaults    map[string]any `json:"defaults,omitempty"`     // Deep-filled only where the guest value is missing
+    RestrictedNetworkOverrides map[string]any `json:"restricted_network_overrides,omitempty"` // Forced under agent-only/offline
+}
 ```
+
+#### Host Mirroring Semantics (`internal/agent/hostsync.go`)
+
+The goal is that `agentbox --claude` looks and behaves like host `claude`: already authenticated, no onboarding and the same theme, model and settings. `AgentProfile.Prepare` runs on every launch, on the host, before boot:
+
+1. **Credentials (`HostCredentials`).** On macOS the blob is read with `/usr/bin/security find-generic-password -s <keychain_service> -w`. Exit status `44` (not found) falls back to `host_file`. On other platforms only `host_file` is read. The blob must be valid JSON, and it's written atomically with mode `0600` to the host file backing `guest_file`. If the host is not logged in, or the read is denied, the launch continues with a warning, and the user can run `/login` inside the guest. The reader shells out instead of linking Security.framework, so a one-time "Always Allow" grant is bound to Apple's signed `security` binary and survives ad-hoc re-signing of `agentbox`.
+2. **Settings (`HostSync`).**
+   - The guest-backing JSON is read. A missing or empty file counts as `{}`. A corrupt file is left untouched and produces a warning.
+   - `Defaults` are deep-filled where missing.
+   - Each allowlisted key present on the host overwrites the guest value. Guest-only keys (e.g. `userID`, `machineID`) are preserved.
+   - The file is written atomically with mode `0600`. A missing or corrupt host file (host Claude may be rewriting `~/.claude.json`) skips the host merge with a warning.
+3. **Network-policy overrides (`RestrictedNetworkOverrides`).** These are applied after the host merge.
+   - Under `--network=agent-only` or `offline`, every override key is forced, and wins over the host value.
+   - Under `unrestricted`, each key keeps the host value if one was copied this launch. Otherwise it's deleted, so a value persisted by an earlier restricted launch doesn't stick in the host-backed guest file.
+   - A key may not appear in both `exclude_keys` and the overrides (`ParseRegistry` rejects it).
+   - Claude uses this to set `disableClaudeAiConnectors: true`. Under restricted networks the claude.ai connectors from the forwarded login don't appear, which pairs with the `mcp-proxy.anthropic.com` egress block (§4.4). Per Claude Code's docs, `true` in any settings source wins, so a project `.claude/settings.json` in `/workspace` can't turn connectors back on.
+4. **Path resolution.** `guest_file` must resolve to a `HistoryFiles` entry (backed by `<ConfigDirs[0]>/.agentbox-state/<base>`) or to a path under a `ConfigDirs` mount. Anything else, including `..` escapes, is rejected, so a registry entry can never make agentbox write outside the agent's isolated storage.
+
+For Claude, `~/.claude.json` is mirrored with the `"*"` wildcard. That file holds state, not commands, and Claude Code adds new dismissal flags with each release (e.g. `hasSeenAutoModeEntryWarning`, which gates the auto-mode opt-in dialog), so an allowlist would keep falling behind. Four keys are excluded: `projects`, `githubRepoPaths` and `mcpServers` (host paths and binaries) and `machineID` (per-machine identity). `~/.claude/settings.json` keeps an explicit allowlist (`model`, `effortLevel`, `modelSettings`, `theme`, `outputStyle`, `alwaysThinkingEnabled`, `permissions`, `statusLine`), because keys like `hooks`, `apiKeyHelper`, `env` and `enabledPlugins` execute or depend on host binaries. `/workspace` is pre-trusted through `defaults`, because the VM is the trust boundary. `statusLine` is mirrored, but its `command` usually points to a host script, so it renders empty until host tooling is available in the guest.
+
+**Accepted risk (Phase 2):** the guest receives the host Claude OAuth session (access and refresh token) and `oauthAccount`. Both can be read by the agent inside the VM. This is in scope of the threat model, which protects the **host machine** (§2) and not the agent's own credentials, and logging in inside the guest would leave an equivalent token there anyway. Refresh-token rotation between host and guest is unverified. Credential hardening for all agents is tracked as a Phase 5 item in `docs/roadmap.md`.
 
 #### 2. Declarative Agent Registry (`internal/agent/registry.json`)
 
@@ -325,26 +365,53 @@ type ConfigMapping struct {
         }
       ],
       "env_vars": [
-        "ANTHROPIC_API_KEY"
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN"
       ],
+      "default_env": {
+        "DISABLE_AUTOUPDATER": "1"
+      },
       "history_files": [
         "~/.claude.json"
       ],
-      "global_rule_rel": "CLAUDE.md"
+      "global_rule_rel": "CLAUDE.md",
+      "host_credentials": {
+        "keychain_service": "Claude Code-credentials",
+        "host_file": "~/.claude/.credentials.json",
+        "guest_file": "~/.claude/.credentials.json"
+      },
+      "host_sync": [
+        {
+          "host_file": "~/.claude.json",
+          "guest_file": "~/.claude.json",
+          "keys": ["*"],
+          "exclude_keys": ["projects", "mcpServers", "githubRepoPaths", "machineID"],
+          "defaults": { "projects": { "/workspace": { "hasTrustDialogAccepted": true } } }
+        },
+        {
+          "host_file": "~/.claude/settings.json",
+          "guest_file": "~/.claude/settings.json",
+          "keys": ["model", "effortLevel", "modelSettings", "theme", "outputStyle",
+                   "alwaysThinkingEnabled", "permissions", "statusLine",
+                   "disableClaudeAiConnectors"],
+          "restricted_network_overrides": { "disableClaudeAiConnectors": true }
+        }
+      ]
     },
     {
       "id": "opencode",
       "name": "OpenCode",
       "binary": "opencode",
       "config_dirs": [
-        {
-          "host_path": "opencode",
-          "guest_path": "~/.config/opencode"
-        }
+        { "host_path": "config", "guest_path": "~/.config/opencode" },
+        { "host_path": "share",  "guest_path": "~/.local/share/opencode" },
+        { "host_path": "state",  "guest_path": "~/.local/state/opencode" }
       ],
       "env_vars": [
+        "OPENCODE_API_KEY",
         "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY"
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY"
       ],
       "history_files": [
         "~/.opencode_history"
@@ -545,5 +612,9 @@ Phase 5: Decoupled Image Manager, Distribution & Multi-Platform Expansion
    - *Mechanism:* An injected or errant agent executes destructive commands inside `/workspace` (e.g. `rm -rf /workspace/*`).
    - *Mitigation:* Developers should run `AgentBox` on a clean Git branch or filesystem snapshot so destructive changes can be reverted immediately.
 
-3. **Hypervisor & Virtual Device Attack Surface:**
+3. **Agent Credentials Inside the Guest (Accepted, Phase 2):**
+   - *Mechanism:* The host Claude OAuth session is forwarded into the guest (§4.8), along with any passed-through API keys (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, ...). A prompt-injected agent can read these and send them out through allowlisted agent domains.
+   - *Mitigation:* Out of scope for now. The threat model protects the host machine, and credential hardening for all agents is deferred to Phase 5 (`docs/roadmap.md`).
+
+4. **Hypervisor & Virtual Device Attack Surface:**
    - *Mechanism:* While micro-VMs isolate the guest kernel from the host kernel (reducing attack surface from ~300+ host syscalls to ~20–40 hypervisor exit handlers), theoretical vulnerabilities in Apple `Virtualization.framework`, Virtio device emulation or CPU side-channels remain out of scope for user-space CLI wrappers.

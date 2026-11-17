@@ -35,6 +35,13 @@ func ParseRegistry(data []byte) (*Registry, error) {
 		if a.ID == "" || a.Binary == "" {
 			return nil, fmt.Errorf("invalid agent profile in registry: id and binary are required")
 		}
+		for _, rule := range a.HostSync {
+			for _, ex := range rule.ExcludeKeys {
+				if _, ok := rule.RestrictedNetworkOverrides[ex]; ok {
+					return nil, fmt.Errorf("invalid agent profile %q: host_sync rule for %s lists %q in both exclude_keys and restricted_network_overrides", a.ID, rule.GuestFile, ex)
+				}
+			}
+		}
 		byID[a.ID] = a
 	}
 	return &Registry{byID: byID}, nil
