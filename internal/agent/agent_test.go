@@ -21,12 +21,15 @@ func TestLoadDefaultRegistryAndPrepare(t *testing.T) {
 		t.Fatal("expected error for unknown agent ID")
 	}
 
+	stubHostCredentials(t, nil, errHostCredentialsNotFound)
 	tmpConfigRoot := t.TempDir()
 	fakeEnv := map[string]string{
-		"ANTHROPIC_API_KEY":     "sk-ant-test",
-		"OPENAI_API_KEY":        "sk-openai-test",
-		"AWS_SECRET_ACCESS_KEY": "should-not-leak",
-		"SSH_AUTH_SOCK":         "/tmp/ssh.sock",
+		"HOME":                    t.TempDir(),
+		"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat-test",
+		"ANTHROPIC_API_KEY":       "sk-ant-test",
+		"OPENAI_API_KEY":          "sk-openai-test",
+		"AWS_SECRET_ACCESS_KEY":   "should-not-leak",
+		"SSH_AUTH_SOCK":           "/tmp/ssh.sock",
 	}
 	lookup := func(k string) (string, bool) {
 		v, ok := fakeEnv[k]
@@ -38,7 +41,7 @@ func TestLoadDefaultRegistryAndPrepare(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get(claude): %v", err)
 	}
-	prepClaude, err := claudeProf.Prepare(tmpConfigRoot, []string{"--help"}, lookup)
+	prepClaude, err := claudeProf.Prepare(tmpConfigRoot, []string{"--help"}, lookup, PrepareOptions{})
 	if err != nil {
 		t.Fatalf("Prepare(claude): %v", err)
 	}
@@ -51,6 +54,9 @@ func TestLoadDefaultRegistryAndPrepare(t *testing.T) {
 	}
 	if prepClaude.Env["ANTHROPIC_API_KEY"] != "sk-ant-test" {
 		t.Fatalf("expected ANTHROPIC_API_KEY to be passed through, got %+v", prepClaude.Env)
+	}
+	if prepClaude.Env["CLAUDE_CODE_OAUTH_TOKEN"] != "sk-ant-oat-test" {
+		t.Fatalf("expected CLAUDE_CODE_OAUTH_TOKEN to be passed through, got %+v", prepClaude.Env)
 	}
 	if prepClaude.Env["DISABLE_AUTOUPDATER"] != "1" {
 		t.Fatalf("expected DISABLE_AUTOUPDATER=1 for claude, got %+v", prepClaude.Env)
@@ -71,7 +77,7 @@ func TestLoadDefaultRegistryAndPrepare(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get(opencode): %v", err)
 	}
-	prepOpenCode, err := opencodeProf.Prepare(tmpConfigRoot, nil, lookup)
+	prepOpenCode, err := opencodeProf.Prepare(tmpConfigRoot, nil, lookup, PrepareOptions{})
 	if err != nil {
 		t.Fatalf("Prepare(opencode): %v", err)
 	}

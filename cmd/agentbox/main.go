@@ -144,7 +144,7 @@ func runSubcommand(args []string) int {
 
 	eng := hardening.NewEngine()
 
-	proxyAddr, cleanupProxy, err := eng.StartEgressProxy(netPolicy, nil)
+	proxyAddr, cleanupProxy, err := eng.StartEgressProxy(netPolicy, nil, nil)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[agentbox] failed to start egress proxy: %v\n", err)
 		return 1
@@ -176,10 +176,15 @@ func runSubcommand(args []string) int {
 			fmt.Fprintf(os.Stderr, "[agentbox] %v\n", err)
 			return 2
 		}
-		prepared, err := profile.Prepare("", passthroughArgs, os.LookupEnv)
+		prepared, err := profile.Prepare("", passthroughArgs, os.LookupEnv, agent.PrepareOptions{
+			RestrictedNetwork: netPolicy != hardening.NetworkUnrestricted,
+		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[agentbox] failed to prepare agent %q: %v\n", selectedAgentID, err)
 			return 1
+		}
+		for _, w := range prepared.Warnings {
+			fmt.Fprintf(os.Stderr, "[agentbox] warning: %s\n", w)
 		}
 
 		// Inject global sandbox boundary rules into isolated host agent config dir (never into /workspace)

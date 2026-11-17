@@ -26,7 +26,7 @@ func TestEgressProxyAllowAndBlock(t *testing.T) {
 	}
 
 	eng := NewEngine()
-	proxyURLStr, cleanup, err := eng.StartEgressProxy(NetworkAgentOnly, []string{"127.0.0.1", "api.anthropic.com"})
+	proxyURLStr, cleanup, err := eng.StartEgressProxy(NetworkAgentOnly, []string{"127.0.0.1", "api.anthropic.com"}, nil)
 	if err != nil {
 		t.Fatalf("StartEgressProxy: %v", err)
 	}
@@ -90,14 +90,72 @@ func TestEgressProxyAllowAndBlock(t *testing.T) {
 	}
 }
 
+func TestEgressProxyBlocksConnectorProxy(t *testing.T) {
+	eng := NewEngine()
+	// Default allow/deny lists: "anthropic.com" is allowed by suffix, mcp-proxy is denied.
+	proxyURLStr, cleanup, err := eng.StartEgressProxy(NetworkAgentOnly, nil, nil)
+	if err != nil {
+		t.Fatalf("StartEgressProxy: %v", err)
+	}
+	defer cleanup()
+	proxyURL, err := url.Parse(strings.ReplaceAll(proxyURLStr, GatewayPlaceholderHost, "127.0.0.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Plain HTTP: refused before any upstream dial.
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
+	resp, err := client.Get("http://mcp-proxy.anthropic.com/v1/mcp")
+	if err != nil {
+		t.Fatalf("GET via proxy: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden || resp.Header.Get(BlockReasonHeader) != BlockReasonPolicyValue {
+		t.Fatalf("expected 403 %q, got %d %q", BlockReasonPolicyValue, resp.StatusCode, resp.Header.Get(BlockReasonHeader))
+	}
+
+	// CONNECT: refused before the tunnel is established.
+	conn, err := net.Dial("tcp", proxyURL.Host)
+	if err != nil {
+		t.Fatalf("dial proxy: %v", err)
+	}
+	defer conn.Close()
+	_, _ = fmt.Fprintf(conn, "CONNECT mcp-proxy.anthropic.com:443 HTTP/1.1\r\nHost: mcp-proxy.anthropic.com:443\r\n\r\n")
+	connectResp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		t.Fatalf("read CONNECT response: %v", err)
+	}
+	_ = connectResp.Body.Close()
+	if connectResp.StatusCode != http.StatusForbidden || connectResp.Header.Get(BlockReasonHeader) != BlockReasonPolicyValue {
+		t.Fatalf("expected CONNECT 403 %q, got %d %q", BlockReasonPolicyValue, connectResp.StatusCode, connectResp.Header.Get(BlockReasonHeader))
+	}
+}
+
+func TestEgressRulesCheck(t *testing.T) {
+	rules := egressRules{allow: normalizeDomains(DefaultAllowedDomains), deny: normalizeDomains(DefaultBlockedDomains)}
+	cases := map[string]string{
+		"api.anthropic.com":         "",
+		"claude.ai":                 "",
+		"mcp-proxy.anthropic.com":   BlockReasonPolicyValue,
+		"MCP-PROXY.anthropic.com.":  BlockReasonPolicyValue,
+		"x.mcp-proxy.anthropic.com": BlockReasonPolicyValue,
+		"attacker.evil.com":         BlockReasonValue,
+	}
+	for host, want := range cases {
+		if got := rules.check(host); got != want {
+			t.Errorf("check(%q) = %q, want %q", host, got, want)
+		}
+	}
+}
+
 func TestExtractTLSSNI(t *testing.T) {
 	// Minimal valid TLS 1.2 ClientHello record carrying SNI "api.anthropic.com"
 	sniName := "api.anthropic.com"
 	sniBytes := []byte(sniName)
 	extData := []byte{
 		0x00, byte(len(sniBytes) + 3), // server_name_list length
-		0x00,                          // name_type = host_name (0)
-		0x00, byte(len(sniBytes)),     // host_name length
+		0x00,                      // name_type = host_name (0)
+		0x00, byte(len(sniBytes)), // host_name length
 	}
 	extData = append(extData, sniBytes...)
 
