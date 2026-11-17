@@ -124,6 +124,24 @@ func (d *VZDriver) Init(imagePaths ImageAssets, mounts []MountSpec, spec GuestBo
 	}
 	config.SetEntropyDevicesVirtualMachineConfiguration([]*vz.VirtioEntropyDeviceConfiguration{entropy})
 
+	// Attach VirtioNet (NAT) only when NetworkEnabled is true (--network=agent-only or unrestricted)
+	if spec.NetworkEnabled {
+		natAttachment, err := vz.NewNATNetworkDeviceAttachment()
+		if err != nil {
+			return fmt.Errorf("create NAT network attachment: %w", err)
+		}
+		netConfig, err := vz.NewVirtioNetworkDeviceConfiguration(natAttachment)
+		if err != nil {
+			return fmt.Errorf("create virtio network device config: %w", err)
+		}
+		macAddr, err := vz.NewRandomLocallyAdministeredMACAddress()
+		if err != nil {
+			return fmt.Errorf("generate MAC address: %w", err)
+		}
+		netConfig.SetMACAddress(macAddr)
+		config.SetNetworkDevicesVirtualMachineConfiguration([]*vz.VirtioNetworkDeviceConfiguration{netConfig})
+	}
+
 	// Serial Port 0 (hvc0): standard user console IO
 	inR, inW, err := os.Pipe()
 	if err != nil {
