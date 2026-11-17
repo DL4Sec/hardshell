@@ -185,35 +185,33 @@ should_install_agent() {
 	command -v "${agent_bin}" >/dev/null 2>&1
 }
 
+# Resolve "<name>@<version>|<tarball-url>" for the first matching npm package.
+# HTTP goes through curl (system trust store) rather than Python urllib, which
+# fails with CERTIFICATE_VERIFY_FAILED on python.org/venv builds lacking a CA bundle.
 resolve_npm_tarball() {
 	local desired_ver="$1"
 	shift
-	python3 - "${desired_ver}" "$@" <<'PYEOF'
-import json, sys, urllib.request, urllib.parse
-
-ver = sys.argv[1]
-pkgs = sys.argv[2:]
-urls = []
-for pkg in pkgs:
-    enc_pkg = urllib.parse.quote(pkg, safe="@")
-    if ver:
-        urls.append(f"https://registry.npmjs.org/{enc_pkg}/{ver}")
-    urls.append(f"https://registry.npmjs.org/{enc_pkg}/latest")
-
-for url in urls:
-    try:
-        with urllib.request.urlopen(url, timeout=15) as resp:
-            data = json.load(resp)
-            tarball = data.get("dist", {}).get("tarball", "")
-            resolved_ver = data.get("version", "")
-            pkg_name = data.get("name", "")
-            if tarball:
-                print(f"{pkg_name}@{resolved_ver}|{tarball}")
-                sys.exit(0)
-    except Exception:
-        continue
-sys.exit(1)
-PYEOF
+	local pkg tag meta info
+	for pkg in "$@"; do
+		for tag in ${desired_ver:+"${desired_ver}"} latest; do
+			meta="$(curl -fsSL --max-time 15 "https://registry.npmjs.org/${pkg}/${tag}" 2>/dev/null)" || continue
+			info="$(printf '%s' "${meta}" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+t = d.get("dist", {}).get("tarball", "")
+if not t:
+    sys.exit(1)
+print("%s@%s|%s" % (d.get("name", ""), d.get("version", ""), t))
+')" || continue
+			if [[ -n "${desired_ver}" && "${tag}" == "latest" ]]; then
+				echo "[build_alpine] WARN: ${pkg}@${desired_ver} not found; falling back to latest" >&2
+			fi
+			echo "${info}"
+			return 0
+		done
+	done
+	echo "[build_alpine] ERROR: could not resolve npm tarball for: $* (version: ${desired_ver:-latest})" >&2
+	return 1
 }
 
 if should_install_agent "claude"; then
