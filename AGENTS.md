@@ -16,9 +16,9 @@
 
 ## Documentation Sync & Hygiene
 - Keep `@README.md`, `@docs/design.md`, and `@docs/roadmap.md` strictly synchronized as the project evolves:
-  - When a phase item or feature is implemented, update its status in `@docs/roadmap.md` and move it from "Planned" to "Implemented" (along with any new CLI flags/usage) in `@README.md`.
+  - `@docs/roadmap.md` is the single source of truth for the phase-by-phase development roadmap. When a phase item or feature is implemented, check it off in `@docs/roadmap.md` and update the high-level feature checkbox list (and any new CLI flags/usage) in `@README.md`.
   - When architectural contracts, CLI flags, or configuration schemas change, update `@docs/design.md` and `@README.md` in the same task.
-  - Keep `@README.md` concise and user-facing (quickstart, current CLI flags, implemented vs. planned features); keep deep technical specifications and threat modeling in `@docs/design.md`.
+  - Keep `@README.md` concise, human-friendly, and user-facing (introduction, high-level feature checkboxes, quickstart, user guide, and CLI flags); keep deep technical specifications and threat modeling in `@docs/design.md`.
 
 ## Coding Guardrails
 - Keep hypervisor-specific code strictly inside `internal/driver/` with build tags (`//go:build darwin`).
