@@ -92,6 +92,7 @@ Phase 8: Multi-Platform Hypervisor Drivers (Linux KVM & Windows Hyper-V)
 - [ ] Auto-provision and version-sync host-matched Linux `musl` agent binaries (`claude`, `opencode`) at runtime in pure Go (`net/http`, `archive/tar`, `compress/gzip`) from `registry.npmjs.org` with `SHA-512` `dist.integrity` verification and bounded single-binary extraction into the read-only `/opt/agentbox` share (`~/.cache/agentbox/images/toolchain/bin/`)
 - [ ] Track base image hashes (`guest/build_alpine.sh` + `guest/init/main.go` for local dev builds, release SHA-256 for distributed builds) and cached agent versions in `~/.cache/agentbox/images/manifest.json` so stale images or upgraded host agents are detected and updated automatically
 - [ ] Implement CLI self-updater (`agentbox update` in `internal/updater`), one-line `install.sh` installer, and Homebrew tap
+- [ ] Add `agentbox image pull` (refresh and verify cached guest assets) and a release update check to `agentbox version`
 
 ---
 
@@ -123,3 +124,13 @@ Phase 8: Multi-Platform Hypervisor Drivers (Linux KVM & Windows Hyper-V)
 - [ ] Implement Linux `KVM` hypervisor driver (`internal/driver/kvm_linux.go`) with VirtioFS, VirtioNet, and dual VirtioConsole support
 - [ ] Implement Windows `Hyper-V` / `WHPX` hypervisor driver (`internal/driver/hyperv_win.go`)
 - [ ] Add cross-platform CI test matrix and release packaging for Linux (`amd64`/`arm64`) and Windows (`amd64`)
+
+---
+
+## Backlog (Unscheduled)
+Tasks identified but not yet assigned to a phase. Move an item into a phase once its design is settled.
+
+- [ ] Generic `--continue` flag to reopen the last session of the current workspace, mapped per agent in `registry.json` (no agent-specific `--resume <id>`). Guest transcripts already persist in `~/.config/agentbox/agents/<id>/`, but every workspace maps to `/workspace`, so all Claude sessions share the `-workspace` slug and "last session" can belong to another project (depends on the Phase 4 history-scoping item). The guest's exit hint `claude --resume <id>` is also misleading when run on the host. Open design questions: per-workspace session scoping, a host-correct exit hint, and OpenCode (single `opencode.db`).
+- [ ] Provision guest dev toolchains (`node`/`npm`, `python3`/`pip`, `make`, `gcc`/`g++`, `tar`). Today `guest/build_alpine.sh` installs only `curl`, `git` and `ripgrep`, so agents can't run builds or tests, and the `npm`/`PyPI` egress allowlist has no client. Open questions: initramfs size and boot-time budget vs. an on-demand toolchain share.
+- [ ] Mirror the host OpenCode login and settings into the guest (`host_credentials` / `host_sync` for `opencode` in `registry.json`), matching the Claude experience.
+- [ ] Register additional coding agents (Codex CLI, Gemini CLI, Aider) in `registry.json`, with host-matched provisioning in `guest/build_alpine.sh`.
