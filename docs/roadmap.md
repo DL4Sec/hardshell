@@ -76,8 +76,8 @@ Phase 8: Multi-Platform Hypervisor Drivers (Linux KVM & Windows Hyper-V)
 - **Goal:** Implement `~/.config/agentbox/config.yaml` profile loading (`internal/config`), customizable micro-VM compute resources (`--cpus`, `--memory`), fine-grained domain/connector policies, and workspace-scoped chat history isolation.
 - **Artifact:** End-to-end configurable security and compute resource profiles (`--profile=strict|agent-only|permissive`) without repository config poisoning.
 
-- [ ] Implement global configuration loader and profile presets (`~/.config/agentbox/config.yaml`: `agent-only`, `strict`, `permissive`) in `internal/config`
-- [ ] Support configurable micro-VM compute resources via CLI flags (`--cpus`, `--memory`) and profile settings (`cpus`, `memory_mb`) to handle large repositories and heavy test suites
+- [ ] Implement global configuration loader and profile presets (`~/.config/agentbox/config.yaml`: `agent-only`, `strict`, `permissive`) in `internal/config`, including compute settings (`cpus`, `memory_mb`) that fill `driver.VMResources` below CLI flags
+- [x] Support configurable micro-VM compute resources via CLI flags (`--cpus`, `--memory`) through `driver.VMResources` to handle large repositories and heavy test suites
 - [ ] Support fine-grained `claude.ai` and MCP connector controls (`allowed_domains` / `blocked_domains` in `config.yaml`, opt-in `--connectors` under `--network=agent-only`, and guest-side per-provider tool scoping via read-only `/etc/claude-code/managed-settings.json`)
 - [ ] Scope or filter persisted agent chat histories (`~/.config/agentbox/agents/<id>`) per workspace/repository so unrelated project conversations are not exposed to the active session
 - [x] Startup progress checklist with per-step timings (host steps + guest `STATUS` milestones over `hvc1`) and `-q` / `--quiet`

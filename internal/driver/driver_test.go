@@ -58,6 +58,50 @@ func TestParseControlLine(t *testing.T) {
 	}
 }
 
+func TestResolveResources(t *testing.T) {
+	const (
+		minCPU, maxCPU = uint(1), uint(10)
+		minMem         = uint64(4 * mib)
+		maxMem         = uint64(64 * 1024 * mib)
+	)
+	cases := []struct {
+		name    string
+		res     VMResources
+		defCPUs uint
+		defMiB  uint64
+		cpus    uint
+		memMiB  uint64
+		wantErr bool
+	}{
+		{"defaults", VMResources{}, 4, 2048, 4, 2048, false},
+		{"default cpus clamped to host max", VMResources{}, 16, 2048, 10, 2048, false},
+		{"default memory raised to floor", VMResources{}, 4, 128, 4, MinMemoryMiB, false},
+		{"explicit values", VMResources{CPUs: 8, MemoryMiB: 8192}, 4, 2048, 8, 8192, false},
+		{"explicit max", VMResources{CPUs: 10, MemoryMiB: 64 * 1024}, 4, 2048, 10, 64 * 1024, false},
+		{"explicit floor", VMResources{MemoryMiB: MinMemoryMiB}, 4, 2048, 4, MinMemoryMiB, false},
+		{"cpus above host max", VMResources{CPUs: 11}, 4, 2048, 0, 0, true},
+		{"memory below floor", VMResources{MemoryMiB: 256}, 4, 2048, 0, 0, true},
+		{"memory above host max", VMResources{MemoryMiB: 64*1024 + 1}, 4, 2048, 0, 0, true},
+		{"memory overflow", VMResources{MemoryMiB: 1 << 60}, 4, 2048, 0, 0, true},
+	}
+	for _, c := range cases {
+		cpus, memBytes, err := resolveResources(c.res, c.defCPUs, c.defMiB, minCPU, maxCPU, minMem, maxMem)
+		if c.wantErr {
+			if err == nil {
+				t.Errorf("%s: expected error, got (%d, %d)", c.name, cpus, memBytes)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: unexpected error: %v", c.name, err)
+			continue
+		}
+		if cpus != c.cpus || memBytes != c.memMiB*mib {
+			t.Errorf("%s: got (%d CPUs, %d MiB), want (%d CPUs, %d MiB)", c.name, cpus, memBytes/mib, c.cpus, c.memMiB)
+		}
+	}
+}
+
 func TestGuestBootSpecValidation(t *testing.T) {
 	empty := GuestBootSpec{}
 	if _, err := empty.EncodeKernelParam(); err == nil {

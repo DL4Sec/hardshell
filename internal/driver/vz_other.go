@@ -14,7 +14,7 @@ func NewDriver() (HypervisorDriver, error) {
 	return &stubDriver{}, nil
 }
 
-func (d *stubDriver) Init(imagePaths ImageAssets, mounts []MountSpec, spec GuestBootSpec) error {
+func (d *stubDriver) Init(imagePaths ImageAssets, mounts []MountSpec, spec GuestBootSpec, res VMResources) error {
 	return fmt.Errorf("hypervisor driver not yet implemented for platform %s/%s", runtime.GOOS, runtime.GOARCH)
 }
 

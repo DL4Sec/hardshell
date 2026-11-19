@@ -79,7 +79,7 @@ func (d *VZDriver) AttachConsole(stdin io.Reader, stdout io.Writer, stderr io.Wr
 }
 
 // Init configures the VirtualMachine instance from ImageAssets, VirtioFS MountSpecs, and GuestBootSpec.
-func (d *VZDriver) Init(imagePaths ImageAssets, mounts []MountSpec, spec GuestBootSpec) error {
+func (d *VZDriver) Init(imagePaths ImageAssets, mounts []MountSpec, spec GuestBootSpec, res VMResources) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -110,8 +110,15 @@ func (d *VZDriver) Init(imagePaths ImageAssets, mounts []MountSpec, spec GuestBo
 		return fmt.Errorf("create linux boot loader: %w", err)
 	}
 
-	cpuCount := clampCPU(defaultVCPUs)
-	memBytes := clampMemory(defaultMemoryMiB * 1024 * 1024)
+	cpuCount, memBytes, err := resolveResources(res, defaultVCPUs, defaultMemoryMiB,
+		vz.VirtualMachineConfigurationMinimumAllowedCPUCount(),
+		vz.VirtualMachineConfigurationMaximumAllowedCPUCount(),
+		vz.VirtualMachineConfigurationMinimumAllowedMemorySize(),
+		vz.VirtualMachineConfigurationMaximumAllowedMemorySize(),
+	)
+	if err != nil {
+		return err
+	}
 
 	config, err := vz.NewVirtualMachineConfiguration(bootLoader, cpuCount, memBytes)
 	if err != nil {
@@ -396,28 +403,4 @@ func (d *VZDriver) cleanupPipes() {
 	if d.ctrlOutR != nil {
 		_ = d.ctrlOutR.Close()
 	}
-}
-
-func clampCPU(desired uint) uint {
-	minCPU := vz.VirtualMachineConfigurationMinimumAllowedCPUCount()
-	maxCPU := vz.VirtualMachineConfigurationMaximumAllowedCPUCount()
-	if desired < minCPU {
-		return minCPU
-	}
-	if desired > maxCPU {
-		return maxCPU
-	}
-	return desired
-}
-
-func clampMemory(desired uint64) uint64 {
-	minMem := vz.VirtualMachineConfigurationMinimumAllowedMemorySize()
-	maxMem := vz.VirtualMachineConfigurationMaximumAllowedMemorySize()
-	if desired < minMem {
-		return minMem
-	}
-	if desired > maxMem {
-		return maxMem
-	}
-	return desired
 }
