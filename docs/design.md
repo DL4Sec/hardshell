@@ -22,7 +22,7 @@ To keep initial engineering focused on rock-solid runtime containment, features 
 | **Core MVP** | **SNI / CONNECT Egress Proxy** | Host-side domain allowlist proxy returning `HTTP/1.1 403` with `X-AgentBox-Block-Reason` on blocked tunnels. |
 | **Core MVP** | **Git Filesystem Isolation** | `--git=read-only`, `--git=local-only` and `--git=unrestricted` enforced via mount permissions and credential withholding. |
 | **Core MVP** | **Global Config Awareness** | Sandbox boundary rules injected into the isolated guest home config (`~/.claude/CLAUDE.md`) rather than dirtying `/workspace`. |
-| **Core MVP** | **Decoupled Image Manager** | Local caching and checksum verification (`internal/image`) for Alpine kernel and rootfs assets. |
+| **Core MVP** | **Decoupled Image Manager** | Local caching and checksum verification (`internal/image`) for Alpine kernel and rootfs assets (Phase 5; today assets are built locally with `make guest`). |
 | **Nice-to-Have** | **Host-Side Credential Gateway** | Host L7 gateway (`*_BASE_URL`) injecting real API keys / OAuth tokens on the host and stripping refresh tokens from the VM (Phase 6). |
 | **Nice-to-Have** | **Post-Session Agentic Audit** | `.gitignore`-aware SHA-256 diffing + tool-disabled LLM security review (`--no-audit` / `Ctrl+C` interruptible, Phase 7). |
 | **Nice-to-Have** | **Custom Minimal PID 1 `/init`** | Dedicated static Go `/init` binary for sub-300ms boot optimization (Implemented in Phase 1). |
@@ -122,8 +122,8 @@ To keep initial engineering focused on rock-solid runtime containment, features 
 ### 4.1 Base Image, `GuestBootSpec` & VM Lifecycle Engine
 
 - **Guest Operating System:** Ultra-lightweight Alpine Linux minimal kernel and rootfs managed via `internal/image` (`~/.cache/agentbox/images/`).
-- **Startup Performance:** Boot time target under $500\text{ ms}$ with an idle memory footprint under $256\text{ MB}$. Standard Alpine boot scripts handle initialization in v1, with a dedicated static Go PID 1 `/init` binary scoped as a post-v1 optimization.
-- **Pre-installed Toolchains:** Base image includes essential utilities required by coding agents (`git`, `curl`, `tar`, `make`, `gcc/g++`, `node`/`npm`, `python3`/`pip`).
+- **Startup Performance:** Boot time target under $500\text{ ms}$ with an idle memory footprint under $256\text{ MB}$. A dedicated static Go PID 1 (`guest/init/main.go`) replaces Alpine boot scripts.
+- **Pre-installed Toolchains:** Base image ships `git`, `curl` and `ripgrep` plus host-matched agent binaries. Language toolchains (`node`/`npm`, `python3`/`pip`, `make`, `gcc/g++`) are tracked in the roadmap Backlog.
 - **Single Point of Truth (`GuestBootSpec`):** Rather than scattering mount flags, proxy addresses and environment variables across hypervisor drivers, the orchestrator compiles a single serializable `GuestBootSpec` payload passed to the VM at boot (via read-only config share or kernel command line):
 
 ```go
@@ -488,7 +488,7 @@ agentbox/
 ├── cmd/
 │   └── agentbox/          # Main CLI entrypoint (flag parsing, command routing)
 ├── internal/
-│   ├── config/            # YAML loader & Global Profile Presets Manager (~/.config/agentbox)
+│   ├── config/            # [Phase 4] YAML loader & Global Profile Presets Manager (~/.config/agentbox)
 │   ├── agent/             # Tool-Agnostic Agent Registry Engine
 │   │   ├── agent.go       # AgentProfile struct & environment binder
 │   │   ├── registry.go    # Registry parser & agent resolver
@@ -503,22 +503,21 @@ agentbox/
 │   │   ├── vz_darwin.go   # macOS Virtualization.framework implementation (via code-hex/vz)
 │   │   ├── kvm_linux.go   # Linux KVM/Firecracker driver implementation (Post-v1)
 │   │   └── hyperv_win.go  # Windows Hyper-V driver implementation (Post-v1)
-│   ├── image/             # Guest VM Kernel & Rootfs Lifecycle Manager
+│   ├── image/             # [Phase 5] Guest VM Kernel & Rootfs Lifecycle Manager
 │   │   └── manager.go     # Local image cache (~/.cache/agentbox/images), pull & SHA-256 check
 │   ├── session/           # Guest execution lifecycle & terminal handling
 │   │   ├── tty.go         # Terminal raw mode setup & SIGWINCH passthrough
+│   │   ├── progress.go    # Startup progress checklist (host steps + guest STATUS milestones)
 │   │   └── agent_rules.go # Global config boundary rule injector (~/.claude/CLAUDE.md)
 │   ├── audit/             # [Nice-to-Have] Workspace manifest diff & Agentic Evaluator
 │   │   ├── manifest.go    # .gitignore-aware SHA-256 filesystem hashing
 │   │   ├── diff.go        # Delta computation engine
 │   │   └── evaluator.go   # Tool-disabled agentic review launcher (handles Ctrl+C)
-│   ├── updater/           # CLI Self-Update Engine
-│   │   ├── updater.go     # GitHub API release tracker & SHA-256 checksum validator
-│   │   └── install.go     # Binary replacement logic & atomic swap
-│   └── util/              # Shared helper functions & logging primitives
-├── guest/                 # Guest image build scripts & Alpine rootfs templates
-├── docs/                  # Architectural documentation & user guides
-└── tests/                 # End-to-end integration test suites
+│   └── updater/           # [Phase 5] CLI Self-Update Engine
+│       ├── updater.go     # GitHub API release tracker & SHA-256 checksum validator
+│       └── install.go     # Binary replacement logic & atomic swap
+├── guest/                 # Guest image build scripts, Alpine rootfs & Go PID 1 (guest/init)
+└── docs/                  # Architectural documentation & user guides
 ```
 
 ### 6.2 Component Interfaces & Responsibilities
