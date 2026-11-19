@@ -130,6 +130,7 @@ Phase 8: Multi-Platform Hypervisor Drivers (Linux KVM & Windows Hyper-V)
 ## Backlog (Unscheduled)
 Tasks identified but not yet assigned to a phase. Move an item into a phase once its design is settled.
 
+- [ ] Remote Worker Mode: let external IDEs and coding agent apps use the isolated VM as a remote workspace. Keep the connection transport-agnostic; SSH is a possible option.
 - [ ] Generic `--continue` flag to reopen the last session of the current workspace, mapped per agent in `registry.json` (no agent-specific `--resume <id>`). Guest transcripts already persist in `~/.config/agentbox/agents/<id>/`, but every workspace maps to `/workspace`, so all Claude sessions share the `-workspace` slug and "last session" can belong to another project (depends on the Phase 4 history-scoping item). The guest's exit hint `claude --resume <id>` is also misleading when run on the host. Open design questions: per-workspace session scoping, a host-correct exit hint, and OpenCode (single `opencode.db`).
 - [ ] Provision guest dev toolchains (`node`/`npm`, `python3`/`pip`, `make`, `gcc`/`g++`, `tar`). Today `guest/build_alpine.sh` installs only `curl`, `git` and `ripgrep`, so agents can't run builds or tests, and the `npm`/`PyPI` egress allowlist has no client. Open questions: initramfs size and boot-time budget vs. an on-demand toolchain share.
 - [ ] Mirror the host OpenCode login and settings into the guest (`host_credentials` / `host_sync` for `opencode` in `registry.json`), matching the Claude experience.
