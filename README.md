@@ -22,6 +22,7 @@ Autonomous coding agents run shell commands, install dependencies, and read untr
 - [ ] Agent Credential Hardening
 - [ ] Post-Session Security Audit
 - [ ] Multi-Platform Drivers (Linux & Windows)
+- [ ] Remote Worker Mode for external IDEs and coding agents
 
 ## Quickstart (macOS)
 

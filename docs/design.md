@@ -27,6 +27,7 @@ To keep initial engineering focused on rock-solid runtime containment, features 
 | **Nice-to-Have** | **Post-Session Agentic Audit** | `.gitignore`-aware SHA-256 diffing + tool-disabled LLM security review (`--no-audit` / `Ctrl+C` interruptible, Phase 7). |
 | **Nice-to-Have** | **Custom Minimal PID 1 `/init`** | Dedicated static Go `/init` binary for sub-300ms boot optimization (Implemented in Phase 1). |
 | **Nice-to-Have** | **Multi-Platform Drivers** | Linux (`KVM/Firecracker`) and Windows (`Hyper-V/WSL2`) driver implementations (Phase 8). |
+| **Nice-to-Have** | **Remote Worker Mode** | External IDEs and coding agent apps attach to an AgentBox-managed guest workspace through a transport-agnostic connection boundary; SSH is a primary compatibility candidate, not a required core protocol. |
 
 ## 2. Threat Model & Security Boundaries
 
@@ -442,6 +443,15 @@ For Claude, `~/.claude.json` is mirrored with the `"*"` wildcard. That file hold
   ]
 }
 ```
+
+### 4.9 Remote Worker Mode
+
+The MVP launches a command or interactive agent through the host terminal. A future **Remote Worker Mode** will instead keep an AgentBox-managed VM available for external IDEs and coding agent apps that expect a remote workspace. The app should see `/workspace`, run remote terminals and commands **inside the guest**, and be able to reconnect to the same worker without gaining access to the host shell or unmounted host files. This is a separate orchestration mode, not a replacement for `agentbox run` or the existing PTY console.
+
+- **Transport-neutral boundary:** Define worker lifecycle (start, connect, disconnect/reconnect, stop) and a scoped connection endpoint separately from the hypervisor driver and `GuestBootSpec`. Keep `GuestBootSpec` the sole boot payload for guest configuration; any eventual guest service or mount requirements must be represented there rather than passed as ad-hoc driver or agent flags. SSH is a primary candidate because many IDE remote-workspace integrations support it, but the core contract must not assume SSH or promise compatibility with every client protocol.
+- **Connection and authentication:** An external client connects through an explicitly enabled, authenticated, host-managed path to the guest worker. Do not expose an unauthenticated or publicly reachable guest service by default. Any SSH credentials used to authenticate a remote-workspace client belong to this connection boundary; they must not imply forwarding host `~/.ssh` or Git credentials into the guest or change `--git` policy.
+- **Policy parity:** Guest file operations remain scoped to `/workspace` and explicitly mounted agent state; remote commands execute under the same filesystem, Git and network policies as terminal sessions. In particular, a client must not use the host-side endpoint as a route to the host filesystem, host shell, or unrestricted egress. Apply existing teardown checks and future credential-broker protections to remote sessions as well.
+- **Lifecycle and verification:** Explicit worker ownership, reconnect rules, idle/shutdown behavior and cleanup must be designed before implementation. Verify file editing, terminal and command execution, disconnect/reconnect, and policy isolation with representative external IDE and coding-agent remote-workspace clients. The milestone depends on the MVP containment baseline, not on every Phase 8 platform driver.
 
 ## 5. Command Line Interface Design
 
