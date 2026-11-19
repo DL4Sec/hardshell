@@ -35,6 +35,29 @@ func TestGuestBootSpecEncodeDecode(t *testing.T) {
 	}
 }
 
+func TestParseControlLine(t *testing.T) {
+	cases := []struct {
+		line   string
+		code   int
+		isExit bool
+		status string
+	}{
+		{"0", 0, true, ""},
+		{"127\n", 127, true, ""},
+		{"STATUS ready", 0, false, GuestStatusReady},
+		{"STATUS exec\r\n", 0, false, GuestStatusExec},
+		{"WINCH 80 24", 0, false, ""},
+		{"garbage", 0, false, ""},
+	}
+	for _, c := range cases {
+		code, isExit, status := ParseControlLine(c.line)
+		if code != c.code || isExit != c.isExit || status != c.status {
+			t.Errorf("ParseControlLine(%q) = (%d, %v, %q), want (%d, %v, %q)",
+				c.line, code, isExit, status, c.code, c.isExit, c.status)
+		}
+	}
+}
+
 func TestGuestBootSpecValidation(t *testing.T) {
 	empty := GuestBootSpec{}
 	if _, err := empty.EncodeKernelParam(); err == nil {

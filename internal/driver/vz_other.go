@@ -37,3 +37,5 @@ func (d *stubDriver) AttachConsole(stdin io.Reader, stdout io.Writer, stderr io.
 func (d *stubDriver) ResizeConsole(cols, rows uint16) error {
 	return nil
 }
+
+func (d *stubDriver) OnGuestStatus(fn func(status string)) {}

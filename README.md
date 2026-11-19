@@ -94,9 +94,9 @@ AgentBox keeps an isolated home directory for each agent under `~/.config/agentb
 Usage:
   agentbox --claude [agent-args...]
   agentbox --opencode [agent-args...]
-  agentbox run [--claude | --opencode | --agent=<id>] [--network=<mode>] [--git=<mode>] [--dir <path>] [-- <args...>]
-  agentbox run [-i] [--network=<mode>] [--git=<mode>] [--dir <path>] -- <command> [args...]
-  agentbox shell [--network=<mode>] [--git=<mode>] [--dir <path>]
+  agentbox run [-q] [--claude | --opencode | --agent=<id>] [--network=<mode>] [--git=<mode>] [--dir <path>] [-- <args...>]
+  agentbox run [-q] [-i] [--network=<mode>] [--git=<mode>] [--dir <path>] -- <command> [args...]
+  agentbox shell [-q] [--network=<mode>] [--git=<mode>] [--dir <path>]
   agentbox version
 ```
 
@@ -109,6 +109,7 @@ Usage:
 | `--git <mode>` | `read-only` | Git policy: `read-only`, `local-only`, or `unrestricted`. |
 | `--dir <path>` | `.` | Host project directory mounted at `/workspace`. |
 | `-i`, `--interactive` | `false` (`true` for agents/`shell`) | Allocate a guest PTY and forward terminal resize events. |
+| `-q`, `--quiet` | `false` | Hide the startup progress checklist. |
 | `--kernel <path>` | `~/.cache/agentbox/images/vmlinuz` | Override guest Linux kernel image path. |
 | `--initrd <path>` | `~/.cache/agentbox/images/initramfs.cpio.gz` | Override guest initramfs image path. |
 

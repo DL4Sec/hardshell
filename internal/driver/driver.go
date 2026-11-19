@@ -5,10 +5,38 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 )
 
 const KernelSpecParam = "agentbox.spec"
+
+// Control channel (hvc1) protocol, guest -> host:
+//   - "STATUS <token>\n": boot milestone reported by guest /init
+//   - "<int>\n": final exit code of the guest command (always the last line)
+//
+// Host -> guest: "WINCH <cols> <rows>\n" terminal resize events.
+const (
+	ControlStatusPrefix = "STATUS "
+	// GuestStatusNetwork is emitted before guest DHCP starts (only when networking is enabled).
+	GuestStatusNetwork = "net"
+	// GuestStatusReady is emitted once mounts, env and workdir are set up, before resolving the command.
+	GuestStatusReady = "ready"
+	// GuestStatusExec is emitted after the guest command process has started successfully.
+	GuestStatusExec = "exec"
+)
+
+// ParseControlLine classifies one guest -> host control channel line.
+func ParseControlLine(line string) (exitCode int, isExit bool, status string) {
+	line = strings.TrimSpace(line)
+	if strings.HasPrefix(line, ControlStatusPrefix) {
+		return 0, false, strings.TrimSpace(strings.TrimPrefix(line, ControlStatusPrefix))
+	}
+	if code, err := strconv.Atoi(line); err == nil {
+		return code, true, ""
+	}
+	return 0, false, ""
+}
 
 // GuestBootSpec is the single source of truth passed to the guest VM at boot.
 type GuestBootSpec struct {
@@ -85,4 +113,5 @@ type HypervisorDriver interface {
 	Stop() error
 	AttachConsole(stdin io.Reader, stdout io.Writer, stderr io.Writer) error
 	ResizeConsole(cols, rows uint16) error
+	OnGuestStatus(fn func(status string))
 }

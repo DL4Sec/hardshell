@@ -154,6 +154,17 @@ type GuestBootSpec struct {
 
 - **UX Parity:** `agentbox` functions as a transparent pass-through wrapper over the guest shell. The host terminal forwards stdin, stdout, stderr and window resize events (`SIGWINCH`) over `VirtioConsole` character devices.
 - **User Flow:** Running `agentbox run --claude` drops the user directly into the agent interface as if running locally.
+- **Console Channels:** `hvc0` carries the user console (raw 8-bit stdio). `hvc1` is a line-based control channel:
+
+  | Direction | Line | Meaning |
+  | :--- | :--- | :--- |
+  | guest → host | `STATUS net` | Guest DHCP starting (only when networking is enabled). |
+  | guest → host | `STATUS ready` | Mounts, env and workdir ready; resolving the command. |
+  | guest → host | `STATUS exec` | Command process started. |
+  | guest → host | `<int>` | Command exit code (always the last line). |
+  | host → guest | `WINCH <cols> <rows>` | Terminal resize. |
+
+- **Startup Progress:** The host renders a checklist on stderr (`internal/session/progress.go`): host steps (image check, egress proxy, agent config) plus guest milestones from `STATUS` lines, each with elapsed time. The active step is finalized on the first `hvc0` byte, so the agent UI starts on a clean line: `✓` if `STATUS exec` arrived (waiting up to 200ms, since `hvc0` and `hvc1` are read by separate goroutines), `✗` otherwise (e.g. guest `/init` errors). Non-TTY stderr gets plain `[agentbox] <step>...` lines; `-q` disables it.
 
 ### 4.4 Unified Hardening Engine (`internal/hardening`)
 

@@ -80,6 +80,7 @@ Phase 8: Multi-Platform Hypervisor Drivers (Linux KVM & Windows Hyper-V)
 - [ ] Support configurable micro-VM compute resources via CLI flags (`--cpus`, `--memory`) and profile settings (`cpus`, `memory_mb`) to handle large repositories and heavy test suites
 - [ ] Support fine-grained `claude.ai` and MCP connector controls (`allowed_domains` / `blocked_domains` in `config.yaml`, opt-in `--connectors` under `--network=agent-only`, and guest-side per-provider tool scoping via read-only `/etc/claude-code/managed-settings.json`)
 - [ ] Scope or filter persisted agent chat histories (`~/.config/agentbox/agents/<id>`) per workspace/repository so unrelated project conversations are not exposed to the active session
+- [x] Startup progress checklist with per-step timings (host steps + guest `STATUS` milestones over `hvc1`) and `-q` / `--quiet`
 
 ---
 

@@ -6,7 +6,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/dl4sec/agentbox/internal/agent"
 	"github.com/dl4sec/agentbox/internal/driver"
@@ -56,6 +58,8 @@ func runShellSubcommand(args []string) int {
 	gitFlag := fs.String("git", string(hardening.GitReadOnly), "Git policy: read-only, local-only, unrestricted")
 	kernelFlag := fs.String("kernel", "", "Path to guest Linux kernel image (vmlinuz)")
 	initrdFlag := fs.String("initrd", "", "Path to guest initramfs image (initramfs.cpio.gz)")
+	quietFlag := fs.Bool("q", false, "Hide startup progress")
+	quietLongFlag := fs.Bool("quiet", false, "Hide startup progress")
 
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -66,6 +70,9 @@ func runShellSubcommand(args []string) int {
 		"--network", *networkFlag,
 		"--git", *gitFlag,
 		"-i",
+	}
+	if *quietFlag || *quietLongFlag {
+		shellArgs = append(shellArgs, "-q")
 	}
 	if *kernelFlag != "" {
 		shellArgs = append(shellArgs, "--kernel", *kernelFlag)
@@ -91,6 +98,8 @@ func runSubcommand(args []string) int {
 	interactiveLongFlag := fs.Bool("interactive", false, "Run in interactive PTY mode")
 	kernelFlag := fs.String("kernel", "", "Path to guest Linux kernel image (vmlinuz)")
 	initrdFlag := fs.String("initrd", "", "Path to guest initramfs image (initramfs.cpio.gz)")
+	quietFlag := fs.Bool("q", false, "Hide startup progress")
+	quietLongFlag := fs.Bool("quiet", false, "Hide startup progress")
 
 	// Split flags before "--" if explicitly provided
 	flagArgs := args
@@ -136,20 +145,33 @@ func runSubcommand(args []string) int {
 		return 1
 	}
 
+	p := session.NewProgress(os.Stderr, session.IsTerminal(int(os.Stderr.Fd())), *quietFlag || *quietLongFlag)
+	defer p.Finish()
+	// fail marks the active step as failed, then prints the error below it.
+	fail := func(code int, format string, args ...any) int {
+		p.Fail()
+		p.Finish()
+		fmt.Fprintf(os.Stderr, "[agentbox] "+format+"\n", args...)
+		return code
+	}
+
+	p.Step("Checking guest image")
 	assets, toolchainDir, err := resolveImageAssets(*kernelFlag, *initrdFlag)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox] %v\n", err)
-		return 1
+		return fail(1, "%v", err)
 	}
 
 	eng := hardening.NewEngine()
 
+	if netPolicy == hardening.NetworkAgentOnly {
+		p.Step("Starting egress proxy")
+	}
 	proxyAddr, cleanupProxy, err := eng.StartEgressProxy(netPolicy, nil, nil)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox] failed to start egress proxy: %v\n", err)
-		return 1
+		return fail(1, "failed to start egress proxy: %v", err)
 	}
 	defer cleanupProxy()
+	p.Done()
 
 	var extraMounts []driver.MountSpec
 	if toolchainDir != "" {
@@ -166,25 +188,23 @@ func runSubcommand(args []string) int {
 	var mounts []driver.MountSpec
 
 	if selectedAgentID != "" {
+		p.Step(fmt.Sprintf("Preparing %s config", selectedAgentID))
 		reg, err := agent.LoadDefaultRegistry()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "[agentbox] failed to load agent registry: %v\n", err)
-			return 1
+			return fail(1, "failed to load agent registry: %v", err)
 		}
 		profile, err := reg.Get(selectedAgentID)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "[agentbox] %v\n", err)
-			return 2
+			return fail(2, "%v", err)
 		}
 		prepared, err := profile.Prepare("", passthroughArgs, os.LookupEnv, agent.PrepareOptions{
 			RestrictedNetwork: netPolicy != hardening.NetworkUnrestricted,
 		})
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "[agentbox] failed to prepare agent %q: %v\n", selectedAgentID, err)
-			return 1
+			return fail(1, "failed to prepare agent %q: %v", selectedAgentID, err)
 		}
 		for _, w := range prepared.Warnings {
-			fmt.Fprintf(os.Stderr, "[agentbox] warning: %s\n", w)
+			p.Logf("[agentbox] warning: %s", w)
 		}
 
 		// Inject global sandbox boundary rules into isolated host agent config dir (never into /workspace)
@@ -195,31 +215,28 @@ func runSubcommand(args []string) int {
 				string(netPolicy),
 				string(gitPolicy),
 			); err != nil {
-				fmt.Fprintf(os.Stderr, "[agentbox] warning: failed to inject global agent rules: %v\n", err)
+				p.Logf("[agentbox] warning: failed to inject global agent rules: %v", err)
 			}
 		}
 
 		extraMounts = append(extraMounts, prepared.Mounts...)
 		mounts, err = eng.BuildMounts(gitPolicy, resolvedDir, extraMounts)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "[agentbox] failed to build mounts: %v\n", err)
-			return 1
+			return fail(1, "failed to build mounts: %v", err)
 		}
 
 		spec, err = eng.BuildGuestBootSpec(prepared, gitPolicy, netPolicy, proxyAddr, mounts)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "[agentbox] failed to build boot spec: %v\n", err)
-			return 1
+			return fail(1, "failed to build boot spec: %v", err)
 		}
+		p.Done()
 	} else {
 		if len(passthroughArgs) == 0 {
-			fmt.Fprintln(os.Stderr, "[agentbox] error: missing agent flag (--claude, --opencode) or command (agentbox run -- <cmd> [args...])")
-			return 2
+			return fail(2, "error: missing agent flag (--claude, --opencode) or command (agentbox run -- <cmd> [args...])")
 		}
 		mounts, err = eng.BuildMounts(gitPolicy, resolvedDir, extraMounts)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "[agentbox] failed to build mounts: %v\n", err)
-			return 1
+			return fail(1, "failed to build mounts: %v", err)
 		}
 		scopedEnv := hardening.FilterGitEnv(gitPolicy, map[string]string{}, os.LookupEnv)
 		spec = driver.GuestBootSpec{
@@ -237,13 +254,41 @@ func runSubcommand(args []string) int {
 
 	drv, err := driver.NewDriver()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox] failed to initialize hypervisor driver: %v\n", err)
-		return 1
+		return fail(1, "failed to initialize hypervisor driver: %v", err)
 	}
 
-	if err := drv.AttachConsole(os.Stdin, os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox] failed to attach console: %v\n", err)
-		return 1
+	launchName := selectedAgentID
+	if launchName == "" {
+		launchName = filepath.Base(spec.AgentBinary)
+	}
+	// hvc0 (console) and hvc1 (status) are read by separate goroutines, so a fast
+	// command's first output can beat its "exec" status: wait briefly for it.
+	execSeen := make(chan struct{})
+	var execOnce, finishOnce sync.Once
+	finishProgress := func() {
+		finishOnce.Do(func() {
+			select {
+			case <-execSeen:
+				p.Done()
+			case <-time.After(200 * time.Millisecond):
+				p.Fail()
+			}
+			p.Finish()
+		})
+	}
+	drv.OnGuestStatus(func(status string) {
+		switch status {
+		case driver.GuestStatusNetwork:
+			p.Step("Configuring guest network")
+		case driver.GuestStatusReady:
+			p.Step("Launching " + launchName)
+		case driver.GuestStatusExec:
+			execOnce.Do(func() { close(execSeen) })
+		}
+	})
+
+	if err := drv.AttachConsole(os.Stdin, session.FirstWriteHook(os.Stdout, finishProgress), os.Stderr); err != nil {
+		return fail(1, "failed to attach console: %v", err)
 	}
 
 	var cleanupTTY func() = func() {}
@@ -251,17 +296,16 @@ func runSubcommand(args []string) int {
 		var cols, rows uint16
 		cleanupTTY, cols, rows, err = session.StartRawSession(int(os.Stdin.Fd()), drv.ResizeConsole)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "[agentbox] failed to initialize raw terminal: %v\n", err)
-			return 1
+			return fail(1, "failed to initialize raw terminal: %v", err)
 		}
 		spec.Cols = cols
 		spec.Rows = rows
 	}
 
+	p.Step("Booting micro-VM")
 	if err := drv.Init(assets, mounts, spec); err != nil {
 		cleanupTTY()
-		fmt.Fprintf(os.Stderr, "[agentbox] failed to configure VM: %v\n", err)
-		return 1
+		return fail(1, "failed to configure VM: %v", err)
 	}
 
 	sigCh := make(chan os.Signal, 1)
@@ -279,11 +323,11 @@ func runSubcommand(args []string) int {
 
 	if err := drv.Start(); err != nil {
 		cleanupTTY()
-		fmt.Fprintf(os.Stderr, "[agentbox] failed to start VM: %v\n", err)
-		return 1
+		return fail(1, "failed to start VM: %v", err)
 	}
 
 	exitCode, waitErr := drv.Wait()
+	finishProgress() // covers commands that exit without writing any output
 	cleanupTTY()
 
 	// Post-session symlink escape verification on /workspace
@@ -408,7 +452,7 @@ func printUsage(out *os.File) {
 	fmt.Fprintln(out, "Usage:")
 	fmt.Fprintln(out, "  agentbox --claude [agent-args...]")
 	fmt.Fprintln(out, "  agentbox --opencode [agent-args...]")
-	fmt.Fprintln(out, "  agentbox run [--claude | --opencode | --agent=<id>] [--network=<agent-only|offline|unrestricted>] [--git=<read-only|local-only|unrestricted>] [--dir <path>] [-- <args...>]")
+	fmt.Fprintln(out, "  agentbox run [-q] [--claude | --opencode | --agent=<id>] [--network=<agent-only|offline|unrestricted>] [--git=<read-only|local-only|unrestricted>] [--dir <path>] [-- <args...>]")
 	fmt.Fprintln(out, "  agentbox run [-i] [--network=...] [--git=...] [--dir <path>] -- <command> [args...]")
 	fmt.Fprintln(out, "  agentbox shell [--network=...] [--git=...] [--dir <path>]")
 	fmt.Fprintln(out, "  agentbox version")

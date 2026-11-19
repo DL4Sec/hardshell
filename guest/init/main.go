@@ -72,6 +72,7 @@ func runInit() int {
 	// 5b. Bring up eth0 via DHCP when NetworkEnabled is true and resolve host gateway IP
 	gatewayIP := "192.168.64.1"
 	if spec.NetworkEnabled {
+		emitStatus(driver.GuestStatusNetwork)
 		if gw := configureGuestNetwork(); gw != "" {
 			gatewayIP = gw
 		}
@@ -158,6 +159,8 @@ func runInit() int {
 		return 1
 	}
 
+	emitStatus(driver.GuestStatusReady)
+
 	// 8. Resolve target executable
 	binPath, err := exec.LookPath(spec.AgentBinary)
 	if err != nil {
@@ -177,7 +180,13 @@ func runInit() int {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
-	if err := cmd.Run(); err != nil {
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintf(os.Stderr, "[agentbox-init] execution error: %v\n", err)
+		return 1
+	}
+	emitStatus(driver.GuestStatusExec)
+
+	if err := cmd.Wait(); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			return exitErr.ExitCode()
@@ -196,7 +205,11 @@ func runInteractivePTY(cmd *exec.Cmd, cols, rows uint16) int {
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
+		if err := cmd.Start(); err != nil {
+			return 1
+		}
+		emitStatus(driver.GuestStatusExec)
+		if err := cmd.Wait(); err != nil {
 			var exitErr *exec.ExitError
 			if errors.As(err, &exitErr) {
 				return exitErr.ExitCode()
@@ -236,6 +249,7 @@ func runInteractivePTY(cmd *exec.Cmd, cols, rows uint16) int {
 	}
 	// Close slave fd in parent so EOF is detected when child exits
 	_ = pts.Close()
+	emitStatus(driver.GuestStatusExec)
 
 	outDone := make(chan struct{})
 	go func() {
@@ -417,6 +431,16 @@ func bindConsoleRaw(devPath string) {
 	_, _, _ = syscall.Syscall(syscall.SYS_DUP3, f.Fd(), os.Stdin.Fd(), 0)
 	_, _, _ = syscall.Syscall(syscall.SYS_DUP3, f.Fd(), os.Stdout.Fd(), 0)
 	_, _, _ = syscall.Syscall(syscall.SYS_DUP3, f.Fd(), os.Stderr.Fd(), 0)
+}
+
+// emitStatus reports a boot milestone to the host over hvc1.
+func emitStatus(token string) {
+	ctrl, err := os.OpenFile("/dev/hvc1", os.O_WRONLY, 0)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintf(ctrl, "%s%s\n", driver.ControlStatusPrefix, token)
+	_ = ctrl.Close()
 }
 
 func reportAndPowerOff(exitCode int) {

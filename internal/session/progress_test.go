@@ -1,0 +1,84 @@
+package session
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+func TestProgressNonTTY(t *testing.T) {
+	var buf bytes.Buffer
+	p := NewProgress(&buf, false, false)
+	p.Step("Checking guest image")
+	p.Step("Booting micro-VM")
+	p.Fail()
+	p.Finish()
+
+	out := buf.String()
+	if strings.Contains(out, "\x1b") {
+		t.Fatalf("non-TTY output must not contain ANSI escapes: %q", out)
+	}
+	for _, want := range []string{
+		"[agentbox] Checking guest image...\n",
+		"[agentbox] Booting micro-VM...\n",
+		"[agentbox] Booting micro-VM failed after ",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in %q", want, out)
+		}
+	}
+}
+
+func TestProgressTTY(t *testing.T) {
+	var buf bytes.Buffer
+	p := NewProgress(&buf, true, false)
+	p.Step("Checking guest image")
+	p.Done()
+	p.Step("Launching claude")
+	p.Fail()
+	p.Finish()
+
+	out := buf.String()
+	if !strings.Contains(out, "✓") || !strings.Contains(out, "✗") {
+		t.Fatalf("expected ✓ and ✗ marks in %q", out)
+	}
+	if strings.Contains(strings.ReplaceAll(out, "\r\n", ""), "\n") {
+		t.Fatalf("TTY output must use \\r\\n line endings for raw mode: %q", out)
+	}
+	if !strings.HasSuffix(out, "\x1b[?25h") {
+		t.Fatalf("Finish must restore the cursor: %q", out)
+	}
+}
+
+func TestProgressQuiet(t *testing.T) {
+	var buf bytes.Buffer
+	p := NewProgress(&buf, true, true)
+	p.Step("Booting micro-VM")
+	p.Done()
+	p.Finish()
+	if buf.Len() != 0 {
+		t.Fatalf("quiet mode must emit nothing, got %q", buf.String())
+	}
+	p.Logf("warning: x")
+	if !strings.Contains(buf.String(), "warning: x") {
+		t.Fatalf("Logf must print even when quiet, got %q", buf.String())
+	}
+}
+
+func TestFirstWriteHook(t *testing.T) {
+	var buf bytes.Buffer
+	calls := 0
+	w := FirstWriteHook(&buf, func() {
+		calls++
+		buf.WriteString("[hook]")
+	})
+	_, _ = w.Write(nil)
+	_, _ = w.Write([]byte("a"))
+	_, _ = w.Write([]byte("b"))
+	if calls != 1 {
+		t.Fatalf("hook ran %d times, want 1", calls)
+	}
+	if got := buf.String(); got != "[hook]ab" {
+		t.Fatalf("hook must run before the first byte, got %q", got)
+	}
+}

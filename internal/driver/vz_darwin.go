@@ -9,8 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -43,6 +41,14 @@ type VZDriver struct {
 
 	ioWG       sync.WaitGroup
 	exitCodeCh chan int
+	onStatus   func(status string)
+}
+
+// OnGuestStatus registers a callback for guest boot milestones read from hvc1.
+func (d *VZDriver) OnGuestStatus(fn func(status string)) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.onStatus = fn
 }
 
 // NewDriver constructs a new platform HypervisorDriver for macOS.
@@ -265,19 +271,23 @@ func (d *VZDriver) Start() error {
 		_, _ = io.Copy(d.stdout, d.outR)
 	}()
 
-	// Stream control channel (hvc1 -> exit code parser)
+	// Stream control channel (hvc1 -> status milestones and exit code parser)
+	onStatus := d.onStatus
 	d.ioWG.Add(1)
 	go func() {
 		defer d.ioWG.Done()
 		scanner := bufio.NewScanner(d.ctrlOutR)
 		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if code, err := strconv.Atoi(line); err == nil {
+			code, isExit, status := ParseControlLine(scanner.Text())
+			if isExit {
 				select {
 				case d.exitCodeCh <- code:
 				default:
 				}
 				return
+			}
+			if status != "" && onStatus != nil {
+				onStatus(status)
 			}
 		}
 	}()
