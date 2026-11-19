@@ -3,9 +3,12 @@ package main
 import (
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -58,6 +61,8 @@ func runShellSubcommand(args []string) int {
 	gitFlag := fs.String("git", string(hardening.GitReadOnly), "Git policy: read-only, local-only, unrestricted")
 	kernelFlag := fs.String("kernel", "", "Path to guest Linux kernel image (vmlinuz)")
 	initrdFlag := fs.String("initrd", "", "Path to guest initramfs image (initramfs.cpio.gz)")
+	cpusFlag := fs.Uint("cpus", 0, "Guest vCPUs (default 4)")
+	memoryFlag := fs.String("memory", "", "Guest memory in MiB, or with M/G suffix (default 2048)")
 	quietFlag := fs.Bool("q", false, "Hide startup progress")
 	quietLongFlag := fs.Bool("quiet", false, "Hide startup progress")
 
@@ -73,6 +78,12 @@ func runShellSubcommand(args []string) int {
 	}
 	if *quietFlag || *quietLongFlag {
 		shellArgs = append(shellArgs, "-q")
+	}
+	if *cpusFlag != 0 {
+		shellArgs = append(shellArgs, "--cpus", strconv.FormatUint(uint64(*cpusFlag), 10))
+	}
+	if *memoryFlag != "" {
+		shellArgs = append(shellArgs, "--memory", *memoryFlag)
 	}
 	if *kernelFlag != "" {
 		shellArgs = append(shellArgs, "--kernel", *kernelFlag)
@@ -98,6 +109,8 @@ func runSubcommand(args []string) int {
 	interactiveLongFlag := fs.Bool("interactive", false, "Run in interactive PTY mode")
 	kernelFlag := fs.String("kernel", "", "Path to guest Linux kernel image (vmlinuz)")
 	initrdFlag := fs.String("initrd", "", "Path to guest initramfs image (initramfs.cpio.gz)")
+	cpusFlag := fs.Uint("cpus", 0, "Guest vCPUs (default 4)")
+	memoryFlag := fs.String("memory", "", "Guest memory in MiB, or with M/G suffix (default 2048)")
 	quietFlag := fs.Bool("q", false, "Hide startup progress")
 	quietLongFlag := fs.Bool("quiet", false, "Hide startup progress")
 
@@ -138,6 +151,13 @@ func runSubcommand(args []string) int {
 		fmt.Fprintf(os.Stderr, "[agentbox] %v\n", err)
 		return 2
 	}
+
+	memoryMiB, err := parseMemoryMiB(*memoryFlag)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[agentbox] %v\n", err)
+		return 2
+	}
+	resources := driver.VMResources{CPUs: *cpusFlag, MemoryMiB: memoryMiB}
 
 	resolvedDir, err := resolveWorkspaceDir(*workDirFlag)
 	if err != nil {
@@ -303,7 +323,7 @@ func runSubcommand(args []string) int {
 	}
 
 	p.Step("Booting micro-VM")
-	if err := drv.Init(assets, mounts, spec); err != nil {
+	if err := drv.Init(assets, mounts, spec, resources); err != nil {
 		cleanupTTY()
 		return fail(1, "failed to configure VM: %v", err)
 	}
@@ -438,6 +458,26 @@ func resolveImageAssets(kernelOverride, initrdOverride string) (driver.ImageAsse
 	return driver.ImageAssets{}, "", fmt.Errorf("guest kernel/initramfs not found; run `make guest` first")
 }
 
+// parseMemoryMiB parses --memory: plain MiB ("4096") or an M/G suffix ("512M", "4G").
+// Empty means unset (0, driver default).
+func parseMemoryMiB(s string) (uint64, error) {
+	if s == "" {
+		return 0, nil
+	}
+	num, mult := s, uint64(1)
+	switch strings.ToUpper(s[len(s)-1:]) {
+	case "G":
+		num, mult = s[:len(s)-1], 1024
+	case "M":
+		num = s[:len(s)-1]
+	}
+	n, err := strconv.ParseUint(num, 10, 64)
+	if err != nil || n == 0 || n > math.MaxUint64/mult {
+		return 0, fmt.Errorf("invalid --memory %q: want a positive integer of MiB or an M/G suffix (e.g. 4096, 512M, 4G)", s)
+	}
+	return n * mult, nil
+}
+
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
@@ -452,8 +492,8 @@ func printUsage(out *os.File) {
 	fmt.Fprintln(out, "Usage:")
 	fmt.Fprintln(out, "  agentbox --claude [agent-args...]")
 	fmt.Fprintln(out, "  agentbox --opencode [agent-args...]")
-	fmt.Fprintln(out, "  agentbox run [-q] [--claude | --opencode | --agent=<id>] [--network=<agent-only|offline|unrestricted>] [--git=<read-only|local-only|unrestricted>] [--dir <path>] [-- <args...>]")
-	fmt.Fprintln(out, "  agentbox run [-i] [--network=...] [--git=...] [--dir <path>] -- <command> [args...]")
-	fmt.Fprintln(out, "  agentbox shell [--network=...] [--git=...] [--dir <path>]")
+	fmt.Fprintln(out, "  agentbox run [-q] [--claude | --opencode | --agent=<id>] [--network=<agent-only|offline|unrestricted>] [--git=<read-only|local-only|unrestricted>] [--cpus <n>] [--memory <size>] [--dir <path>] [-- <args...>]")
+	fmt.Fprintln(out, "  agentbox run [-i] [--network=...] [--git=...] [--cpus <n>] [--memory <size>] [--dir <path>] -- <command> [args...]")
+	fmt.Fprintln(out, "  agentbox shell [--network=...] [--git=...] [--cpus <n>] [--memory <size>] [--dir <path>]")
 	fmt.Fprintln(out, "  agentbox version")
 }

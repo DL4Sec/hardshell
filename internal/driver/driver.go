@@ -105,9 +105,49 @@ type MountSpec struct {
 	ReadOnly  bool   `json:"read_only"`
 }
 
+// VMResources sizes the micro-VM. Zero fields fall back to the driver default.
+// Host-side only: never encoded into GuestBootSpec.
+type VMResources struct {
+	CPUs      uint
+	MemoryMiB uint64
+}
+
+// MinMemoryMiB is the AgentBox memory floor: the rootfs is an in-RAM initramfs
+// and agents are Node-based.
+const MinMemoryMiB uint64 = 512
+
+const mib = 1024 * 1024
+
+// resolveResources returns the effective vCPU count and memory size in bytes.
+// Defaults are clamped to host limits; explicit out-of-range values are errors.
+func resolveResources(res VMResources, defCPUs uint, defMiB uint64, minCPU, maxCPU uint, minBytes, maxBytes uint64) (uint, uint64, error) {
+	cpus := clamp(defCPUs, minCPU, maxCPU)
+	if res.CPUs != 0 {
+		if res.CPUs < minCPU || res.CPUs > maxCPU {
+			return 0, 0, fmt.Errorf("--cpus %d out of range: host allows %d-%d", res.CPUs, minCPU, maxCPU)
+		}
+		cpus = res.CPUs
+	}
+
+	floor := max(MinMemoryMiB*mib, minBytes)
+	memBytes := clamp(defMiB*mib, floor, maxBytes)
+	if res.MemoryMiB != 0 {
+		want := res.MemoryMiB * mib
+		if res.MemoryMiB > maxBytes/mib || want < floor {
+			return 0, 0, fmt.Errorf("--memory %d MiB out of range: host allows %d-%d MiB", res.MemoryMiB, floor/mib, maxBytes/mib)
+		}
+		memBytes = want
+	}
+	return cpus, memBytes, nil
+}
+
+func clamp[T uint | uint64](v, lo, hi T) T {
+	return min(max(v, lo), hi)
+}
+
 // HypervisorDriver defines the lifecycle contract for hypervisor backends consuming GuestBootSpec.
 type HypervisorDriver interface {
-	Init(imagePaths ImageAssets, mounts []MountSpec, spec GuestBootSpec) error
+	Init(imagePaths ImageAssets, mounts []MountSpec, spec GuestBootSpec, res VMResources) error
 	Start() error
 	Wait() (exitCode int, err error)
 	Stop() error

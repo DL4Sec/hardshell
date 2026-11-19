@@ -54,6 +54,9 @@ make build
 # Sandbox a specific project directory
 ./bin/agentbox run --claude --dir ~/Projects/my-app
 
+# Give the VM more compute for large repos or heavy test suites
+./bin/agentbox run --claude --cpus 8 --memory 8G
+
 # Open an interactive shell inside the sandbox
 ./bin/agentbox shell
 
@@ -94,9 +97,9 @@ AgentBox keeps an isolated home directory for each agent under `~/.config/agentb
 Usage:
   agentbox --claude [agent-args...]
   agentbox --opencode [agent-args...]
-  agentbox run [-q] [--claude | --opencode | --agent=<id>] [--network=<mode>] [--git=<mode>] [--dir <path>] [-- <args...>]
-  agentbox run [-q] [-i] [--network=<mode>] [--git=<mode>] [--dir <path>] -- <command> [args...]
-  agentbox shell [-q] [--network=<mode>] [--git=<mode>] [--dir <path>]
+  agentbox run [-q] [--claude | --opencode | --agent=<id>] [--network=<mode>] [--git=<mode>] [--cpus <n>] [--memory <size>] [--dir <path>] [-- <args...>]
+  agentbox run [-q] [-i] [--network=<mode>] [--git=<mode>] [--cpus <n>] [--memory <size>] [--dir <path>] -- <command> [args...]
+  agentbox shell [-q] [--network=<mode>] [--git=<mode>] [--cpus <n>] [--memory <size>] [--dir <path>]
   agentbox version
 ```
 
@@ -107,6 +110,8 @@ Usage:
 | `--agent <id>` | — | Launch a registered coding agent (`claude`, `opencode`). |
 | `--network <mode>` | `agent-only` | Network policy: `agent-only`, `offline`, or `unrestricted`. |
 | `--git <mode>` | `read-only` | Git policy: `read-only`, `local-only`, or `unrestricted`. |
+| `--cpus <n>` | `4` | Guest vCPUs. |
+| `--memory <size>` | `2048` | Guest memory in MiB, or with an `M`/`G` suffix (`512M`, `8G`). Minimum `512`. |
 | `--dir <path>` | `.` | Host project directory mounted at `/workspace`. |
 | `-i`, `--interactive` | `false` (`true` for agents/`shell`) | Allocate a guest PTY and forward terminal resize events. |
 | `-q`, `--quiet` | `false` | Hide the startup progress checklist. |

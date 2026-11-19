@@ -540,15 +540,24 @@ type HardeningEngine interface {
 Defines the lifecycle contract for hypervisor backends consuming `GuestBootSpec`:
 
 ```go
+// VMResources sizes the micro-VM. Zero fields fall back to the driver default.
+type VMResources struct {
+    CPUs      uint   // --cpus (default 4)
+    MemoryMiB uint64 // --memory (default 2048, minimum 512)
+}
+
 type HypervisorDriver interface {
-    Init(imagePaths ImageAssets, mounts []MountSpec, spec GuestBootSpec) error
+    Init(imagePaths ImageAssets, mounts []MountSpec, spec GuestBootSpec, res VMResources) error
     Start() error
     Wait() (exitCode int, err error)
     Stop() error
     AttachConsole(stdin io.Reader, stdout io.Writer, stderr io.Writer) error
     ResizeConsole(cols, rows uint16) error
+    OnGuestStatus(fn func(status string))
 }
 ```
+
+`VMResources` is host-side VM sizing and is never encoded into `GuestBootSpec` or the kernel command line. Defaults are clamped to the hypervisor limits; explicit out-of-range values fail `Init` with the allowed range. Memory has a 512 MiB floor because the guest rootfs is an in-RAM initramfs running Node-based agents. The Phase 4 config loader fills `VMResources` from profile `cpus` / `memory_mb`, and CLI flags override it (§4.7).
 
 #### 3. Guest Image & Agent Toolchain Manager (`internal/image`)
 

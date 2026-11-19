@@ -4,6 +4,7 @@ package driver
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,7 +87,7 @@ func TestVZDriverBootMountAndExitCode(t *testing.T) {
 	}
 
 	start := time.Now()
-	if err := drv.Init(assets, mounts, spec); err != nil {
+	if err := drv.Init(assets, mounts, spec, VMResources{}); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
 	if err := drv.Start(); err != nil {
@@ -114,6 +115,67 @@ func TestVZDriverBootMountAndExitCode(t *testing.T) {
 	}
 	if string(guestOutput) != "from-guest" {
 		t.Fatalf("unexpected guest file content: got %q, want %q", string(guestOutput), "from-guest")
+	}
+}
+
+func TestVZDriverCustomResources(t *testing.T) {
+	assets := findTestAssets(t)
+
+	drv, err := NewDriver()
+	if err != nil {
+		t.Fatalf("NewDriver: %v", err)
+	}
+	var stdout bytes.Buffer
+	if err := drv.AttachConsole(strings.NewReader(""), &stdout, &stdout); err != nil {
+		t.Fatalf("AttachConsole: %v", err)
+	}
+
+	workDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("EvalSymlinks: %v", err)
+	}
+	mounts := []MountSpec{{Tag: "workspace", HostPath: workDir, GuestPath: "/workspace"}}
+	spec := GuestBootSpec{
+		AgentBinary: "/bin/sh",
+		AgentArgs:   []string{"-c", "echo cpus=$(nproc); grep MemTotal /proc/meminfo"},
+		WorkDir:     "/workspace",
+		GitMode:     "unrestricted",
+	}
+	if err := drv.Init(assets, mounts, spec, VMResources{CPUs: 2, MemoryMiB: 1024}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if err := drv.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if code, err := drv.Wait(); err != nil || code != 0 {
+		t.Fatalf("Wait: code=%d err=%v output=%q", code, err, stdout.String())
+	}
+
+	out := stdout.String()
+	if !strings.Contains(out, "cpus=2") {
+		t.Fatalf("expected cpus=2 in guest output, got %q", out)
+	}
+	var memKiB uint64
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "MemTotal:") {
+			_, _ = fmt.Sscanf(line, "MemTotal: %d kB", &memKiB)
+		}
+	}
+	// The kernel reserves part of RAM, so MemTotal sits slightly under 1024 MiB.
+	if memKiB < 800*1024 || memKiB > 1024*1024 {
+		t.Fatalf("expected MemTotal near 1024 MiB, got %d KiB (output %q)", memKiB, out)
+	}
+}
+
+func TestVZDriverRejectsOutOfRangeResources(t *testing.T) {
+	assets := findTestAssets(t)
+	drv, err := NewDriver()
+	if err != nil {
+		t.Fatalf("NewDriver: %v", err)
+	}
+	spec := GuestBootSpec{AgentBinary: "/bin/true", WorkDir: "/"}
+	if err := drv.Init(assets, nil, spec, VMResources{MemoryMiB: 256}); err == nil {
+		t.Fatal("expected Init to reject 256 MiB (below MinMemoryMiB)")
 	}
 }
 
@@ -180,7 +242,7 @@ func TestVZDriverInteractivePTYResizeAndAgentMounts(t *testing.T) {
 		},
 	}
 
-	if err := drv.Init(assets, mounts, spec); err != nil {
+	if err := drv.Init(assets, mounts, spec, VMResources{}); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
 	if err := drv.Start(); err != nil {
@@ -278,7 +340,7 @@ func TestVZDriverHardeningGitReadOnlyAndNetworkOffline(t *testing.T) {
 		Mounts:         mounts,
 	}
 
-	if err := drv.Init(assets, mounts, spec); err != nil {
+	if err := drv.Init(assets, mounts, spec, VMResources{}); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
 	if err := drv.Start(); err != nil {
