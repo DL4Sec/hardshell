@@ -202,6 +202,11 @@ func TestExtractTLSSNI(t *testing.T) {
 }
 
 func TestBuildMountsAndGitPolicies(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(home, ".ssh"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	workDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(workDir, ".git"), 0o755); err != nil {
 		t.Fatalf("mkdir .git: %v", err)
@@ -231,6 +236,28 @@ func TestBuildMountsAndGitPolicies(t *testing.T) {
 	}
 	if len(localMounts) != 1 {
 		t.Fatalf("expected 1 mount for local-only git, got %d", len(localMounts))
+	}
+	if _, err := eng.BuildMounts(GitPolicy("unrestricted"), workDir, nil); err == nil {
+		t.Fatal("accepted removed Git mode")
+	}
+}
+
+func TestGuestBootSpecWithholdsHostGitCredentials(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "ambient")
+	prepared := agent.PreparedAgent{Env: map[string]string{"GH_TOKEN": "token", "GITLAB_TOKEN": "token", "SSH_AUTH_SOCK": "socket", "GIT_ASKPASS": "helper", "AGENT_SETTING": "keep"}}
+	for _, mode := range []GitPolicy{GitReadOnly, GitLocalOnly} {
+		spec, err := NewEngine().BuildGuestBootSpec(prepared, mode, NetworkUnrestricted, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range []string{"GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "SSH_AUTH_SOCK", "GIT_ASKPASS"} {
+			if _, ok := spec.Env[k]; ok {
+				t.Errorf("%s: forwarded %s", mode, k)
+			}
+		}
+		if spec.Env["AGENT_SETTING"] != "keep" || spec.Env["GIT_TERMINAL_PROMPT"] != "0" {
+			t.Errorf("%s: unexpected guest environment", mode)
+		}
 	}
 }
 

@@ -23,7 +23,7 @@ type Compute struct {
 type Profile struct {
 	Compute `yaml:",inline"`
 	Network string `yaml:"network" validate:"oneof=offline agent-only unrestricted"`
-	Git     string `yaml:"git" validate:"oneof=read-only local-only unrestricted"`
+	Git     string `yaml:"git"`
 }
 
 type Domains struct {
@@ -76,6 +76,9 @@ func (g Global) validate() error {
 	for k, p := range g.Profiles {
 		if !profileName.MatchString(k) {
 			return fmt.Errorf("invalid profile name %q", k)
+		}
+		if p.Git != "read-only" && p.Git != "local-only" {
+			return fmt.Errorf("profiles.%s.git: invalid value %q; choose read-only or local-only", k, p.Git)
 		}
 		if err := check.Struct(p); err != nil {
 			return fmt.Errorf("profiles.%s: %w", k, err)

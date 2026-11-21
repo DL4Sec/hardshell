@@ -44,7 +44,7 @@ type GuestBootSpec struct {
 	AgentArgs      []string          `json:"agent_args"`
 	WorkDir        string            `json:"work_dir"`
 	Env            map[string]string `json:"env"`
-	GitMode        string            `json:"git_mode"` // "read-only", "local-only", "unrestricted"
+	GitMode        string            `json:"git_mode"` // "read-only" or "local-only"
 	HTTPProxy      string            `json:"http_proxy"`
 	NetworkEnabled bool              `json:"network_enabled"`
 	Interactive    bool              `json:"interactive"`

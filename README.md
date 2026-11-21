@@ -95,9 +95,10 @@ Settings take effect on the next launch. Removing an allow withdraws that grant;
 
 | Mode | Behavior |
 | :--- | :--- |
-| `read-only` *(default)* | Mounts `/workspace/.git` read-only and withholds host SSH/Git credentials. The agent can run `git status`, `git diff`, and `git log`, but cannot commit, push, or modify `.git/hooks`. |
-| `local-only` | Mounts `/workspace/.git` read-write so the agent can create local commits and branches, while withholding host SSH/Git credentials so `git push` fails. |
-| `unrestricted` | Full read-write `.git` access and host Git environment passthrough. |
+| `read-only` *(default)* | Mounts an existing `.git` directory read-only. Project files remain editable. |
+| `local-only` | Leaves Git metadata writable so the agent can create commits and branches. |
+
+Neither Git mode forwards host Git tokens or shares your SSH directory or agent socket. Git policy controls metadata writes, not network access; it does not guarantee that a remote operation will fail.
 
 ### Host Login & Preferences
 
