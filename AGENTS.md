@@ -21,5 +21,6 @@
   - Keep `@README.md` concise, human-friendly, and user-facing (introduction, high-level feature checkboxes, quickstart, user guide, and CLI flags); keep deep technical specifications and threat modeling in `@docs/design.md`.
 
 ## Coding Guardrails
+- Implement one agreed feature at a time. Discuss new subsystems or architectural boundary changes before proceeding. Record future work by its goal, without prescribing a design that has not been agreed.
 - Keep hypervisor-specific code strictly inside `internal/driver/` with build tags (`//go:build darwin`).
 - Do not implement features belonging to future phases until the current phase checklist in `docs/roadmap.md` is verified and committed.

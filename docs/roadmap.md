@@ -1,6 +1,6 @@
 # AgentBox Execution Roadmap
 
-Development is structured into **8 focused, dependency-ordered phases** so each milestone delivers and verifies one cohesive subsystem:
+Development is structured into **9 focused, dependency-ordered phases** so each milestone delivers and verifies one cohesive subsystem:
 
 ```text
 Phase 1: Minimal Micro-VM Boot & Custom /init Pipeline
@@ -12,19 +12,22 @@ Phase 2: Interactive PTY & Declarative Agent Registry
 Phase 3: Hardening Engine (SNI Egress Proxy, Git Multi-Mount & Global Rules)
    │
    ▼
-Phase 4: Global Configuration, Resource Sizing & Connector Policies
+Phase 4: Global Configuration & Profiles
    │
    ▼
 Phase 5: Zero-Build Image Manager, Pure-Go Toolchain Sync & Self-Updater
    │
    ▼
-Phase 6: Agent Credential Hardening & Host-Side Secret Broker
+Phase 6: Workspace Management
    │
    ▼
-Phase 7: Post-Session Agentic Workspace Audit
+Phase 7: Agent Credential Hardening & Host-Side Secret Broker
    │
    ▼
-Phase 8: Multi-Platform Hypervisor Drivers (Linux KVM & Windows Hyper-V)
+Phase 8: Post-Session Agentic Workspace Audit
+   │
+   ▼
+Phase 9: Multi-Platform Hypervisor Drivers (Linux KVM & Windows Hyper-V)
 ```
 
 ---
@@ -72,14 +75,14 @@ Phase 8: Multi-Platform Hypervisor Drivers (Linux KVM & Windows Hyper-V)
 
 ---
 
-## Phase 4: Global Configuration, Resource Sizing & Connector Policies
-- **Goal:** Implement `~/.config/agentbox/config.yaml` profile loading (`internal/config`), customizable micro-VM compute resources (`--cpus`, `--memory`), fine-grained domain/connector policies, and workspace-scoped chat history isolation.
-- **Artifact:** End-to-end configurable security and compute resource profiles (`--profile=strict|agent-only|permissive`) without repository config poisoning.
+## Phase 4: Global Configuration & Profiles
+- **Goal:** Configure, validate and preview host-managed profiles independently of the current project.
+- **Artifact:** `agentbox config` manages the versioned global file; `--profile` selects a profile for launch.
 
-- [ ] Implement global configuration loader and profile presets (`~/.config/agentbox/config.yaml`: `agent-only`, `strict`, `permissive`) in `internal/config`, including compute settings (`cpus`, `memory_mb`) that fill `driver.VMResources` below CLI flags
-- [x] Support configurable micro-VM compute resources via CLI flags (`--cpus`, `--memory`) through `driver.VMResources` to handle large repositories and heavy test suites
-- [ ] Support fine-grained `claude.ai` and MCP connector controls (`allowed_domains` / `blocked_domains` in `config.yaml`, opt-in `--connectors` under `--network=agent-only`, and guest-side per-provider tool scoping via read-only `/etc/claude-code/managed-settings.json`)
-- [ ] Scope or filter persisted agent chat histories (`~/.config/agentbox/agents/<id>`) per workspace/repository so unrelated project conversations are not exposed to the active session
+- [x] Versioned global bootstrap, strict validation, named profiles, `show`/`validate`, and atomic host CLI editing. Protect the active default from deletion.
+- [x] Profile-based `driver.VMResources` (default 2 CPUs, 2048 MiB); one resolver across launch modes and preview.
+- [x] Registry-specific provider grants and disabled-connector blocks; editable shared endpoint lists, block precedence and session-specific agent guidance.
+- [ ] Support explicit host-configured connector opt-in under filtered networking with guest-side per-provider tool scoping via read-only managed settings.
 - [x] Startup progress checklist with per-step timings (host steps + guest `STATUS` milestones over `hvc1`) and `-q` / `--quiet`
 
 ---
@@ -96,7 +99,16 @@ Phase 8: Multi-Platform Hypervisor Drivers (Linux KVM & Windows Hyper-V)
 
 ---
 
-## Phase 6: Agent Credential Hardening & Host-Side Secret Broker
+## Phase 6: Workspace Management
+- **Goal:** Define how AgentBox manages and secures workspaces.
+
+- [ ] Support workspace-specific configuration.
+- [ ] Keep agent history scoped to the relevant workspace.
+- [ ] Support `--continue` for the current workspace.
+
+---
+
+## Phase 7: Agent Credential Hardening & Host-Side Secret Broker
 - **Goal:** Protect active agent credentials (LLM API keys and forwarded OAuth tokens) that the guest agent needs to operate, ensuring raw long-lived secrets and OAuth refresh tokens never reside in the guest VM environment or filesystem.
 - **Artifact:** Host-side L7 credential gateway and secret broker that injects real `x-api-key` / `Authorization` headers on the host and handles OAuth token refreshes outside the VM.
 
@@ -107,7 +119,7 @@ Phase 8: Multi-Platform Hypervisor Drivers (Linux KVM & Windows Hyper-V)
 
 ---
 
-## Phase 7: Post-Session Agentic Workspace Audit
+## Phase 8: Post-Session Agentic Workspace Audit
 - **Goal:** Build the optional `internal/audit` package (`.gitignore`-aware SHA-256 manifest hashing and tool-disabled LLM diff evaluation with `--audit` / `--no-audit` flags and `Ctrl+C` cancellation).
 - **Artifact:** Post-session security inspection that flags suspicious build-script, `Makefile`, `package.json`, or hook mutations before the developer runs commands on the host.
 
@@ -117,7 +129,7 @@ Phase 8: Multi-Platform Hypervisor Drivers (Linux KVM & Windows Hyper-V)
 
 ---
 
-## Phase 8: Multi-Platform Hypervisor Drivers (Linux & Windows)
+## Phase 9: Multi-Platform Hypervisor Drivers (Linux & Windows)
 - **Goal:** Expand `HypervisorDriver` (`internal/driver`) to Linux (`KVM/Firecracker`) and Windows (`Hyper-V/WSL2`), reusing the exact same Alpine Linux guest kernel, initramfs, and `GuestBootSpec` contract.
 - **Artifact:** Cross-platform `agentbox` releases running on macOS, Linux, and Windows.
 
@@ -130,8 +142,9 @@ Phase 8: Multi-Platform Hypervisor Drivers (Linux KVM & Windows Hyper-V)
 ## Backlog (Unscheduled)
 Tasks identified but not yet assigned to a phase. Move an item into a phase once its design is settled.
 
+- [ ] Investigate boot failures with large `GuestBootSpec` payloads. Long agent arguments, environment values, or mount lists can push `agentbox.spec` past the kernel command-line limit, leaving `/init` unable to decode it. Reproduce with a large payload and verify it reaches the guest intact. One possible fix is to deliver the spec over a one-shot VM socket instead of the command line.
+
 - [ ] Remote Worker Mode: let external IDEs and coding agent apps use the isolated VM as a remote workspace. Keep the connection transport-agnostic; SSH is a possible option.
-- [ ] Generic `--continue` flag to reopen the last session of the current workspace, mapped per agent in `registry.json` (no agent-specific `--resume <id>`). Guest transcripts already persist in `~/.config/agentbox/agents/<id>/`, but every workspace maps to `/workspace`, so all Claude sessions share the `-workspace` slug and "last session" can belong to another project (depends on the Phase 4 history-scoping item). The guest's exit hint `claude --resume <id>` is also misleading when run on the host. Open design questions: per-workspace session scoping, a host-correct exit hint, and OpenCode (single `opencode.db`).
 - [ ] Provision guest dev toolchains (`node`/`npm`, `python3`/`pip`, `make`, `gcc`/`g++`, `tar`). Today `guest/build_alpine.sh` installs only `curl`, `git` and `ripgrep`, so agents can't run builds or tests, and the `npm`/`PyPI` egress allowlist has no client. Open questions: initramfs size and boot-time budget vs. an on-demand toolchain share.
 - [ ] Mirror the host OpenCode login and settings into the guest (`host_credentials` / `host_sync` for `opencode` in `registry.json`), matching the Claude experience.
 - [ ] Register additional coding agents (Codex CLI, Gemini CLI, Aider) in `registry.json`, with host-matched provisioning in `guest/build_alpine.sh`.

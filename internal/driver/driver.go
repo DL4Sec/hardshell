@@ -49,7 +49,8 @@ type GuestBootSpec struct {
 	NetworkEnabled bool              `json:"network_enabled"`
 	Interactive    bool              `json:"interactive"`
 	Mounts         []MountSpec       `json:"mounts,omitempty"`
-	Symlinks       map[string]string `json:"symlinks,omitempty"` // LinkPath -> TargetPath inside guest
+	FileBindings   map[string]string `json:"file_bindings,omitempty"` // guest destination -> staged read-only guest source
+	Symlinks       map[string]string `json:"symlinks,omitempty"`      // LinkPath -> TargetPath inside guest
 	Rows           uint16            `json:"rows,omitempty"`
 	Cols           uint16            `json:"cols,omitempty"`
 }
@@ -100,7 +101,7 @@ type ImageAssets struct {
 // MountSpec defines a host directory shared into the guest VM via VirtioFS.
 type MountSpec struct {
 	Tag       string `json:"tag"`
-	HostPath  string `json:"host_path"`
+	HostPath  string `json:"-"` // Host-only export source.
 	GuestPath string `json:"guest_path"`
 	ReadOnly  bool   `json:"read_only"`
 }
@@ -124,7 +125,7 @@ func resolveResources(res VMResources, defCPUs uint, defMiB uint64, minCPU, maxC
 	cpus := clamp(defCPUs, minCPU, maxCPU)
 	if res.CPUs != 0 {
 		if res.CPUs < minCPU || res.CPUs > maxCPU {
-			return 0, 0, fmt.Errorf("--cpus %d out of range: host allows %d-%d", res.CPUs, minCPU, maxCPU)
+			return 0, 0, fmt.Errorf("cpus %d out of range: host allows %d-%d", res.CPUs, minCPU, maxCPU)
 		}
 		cpus = res.CPUs
 	}
@@ -134,7 +135,7 @@ func resolveResources(res VMResources, defCPUs uint, defMiB uint64, minCPU, maxC
 	if res.MemoryMiB != 0 {
 		want := res.MemoryMiB * mib
 		if res.MemoryMiB > maxBytes/mib || want < floor {
-			return 0, 0, fmt.Errorf("--memory %d MiB out of range: host allows %d-%d MiB", res.MemoryMiB, floor/mib, maxBytes/mib)
+			return 0, 0, fmt.Errorf("memory_mb %d out of range: host allows %d-%d MiB", res.MemoryMiB, floor/mib, maxBytes/mib)
 		}
 		memBytes = want
 	}

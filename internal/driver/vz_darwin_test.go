@@ -76,7 +76,7 @@ func TestVZDriverBootMountAndExitCode(t *testing.T) {
 		AgentBinary: "/bin/sh",
 		AgentArgs: []string{
 			"-c",
-			"cat /workspace/input.txt && echo -n 'from-guest' > /workspace/output.txt && exit 42",
+			`test "$TEST_ENV" = ok && cat /workspace/input.txt && echo -n 'from-guest' > /workspace/output.txt && exit 42`,
 		},
 		WorkDir: "/workspace",
 		Env: map[string]string{

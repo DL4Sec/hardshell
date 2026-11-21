@@ -4,6 +4,8 @@
       "id": "claude",
       "name": "Claude Code",
       "binary": "claude",
+      "allowed_domains": ["anthropic.com", "claude.com", "claude.ai"],
+      "connector_domains": ["mcp-proxy.anthropic.com"],
       "default_args": [],
       "config_dirs": [
         {
@@ -72,6 +74,7 @@
       "id": "opencode",
       "name": "OpenCode",
       "binary": "opencode",
+      "allowed_domains": ["anthropic.com", "openai.com", "chatgpt.com", "opencode.ai", "models.dev", "googleapis.com", "openrouter.ai", "githubcopilot.com"],
       "default_args": [],
       "config_dirs": [
         {

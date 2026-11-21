@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"github.com/dl4sec/agentbox/internal/config"
 	"sort"
 )
 
@@ -34,6 +35,11 @@ func ParseRegistry(data []byte) (*Registry, error) {
 	for _, a := range rf.Agents {
 		if a.ID == "" || a.Binary == "" {
 			return nil, fmt.Errorf("invalid agent profile in registry: id and binary are required")
+		}
+		for _, ds := range [][]string{a.AllowedDomains, a.ConnectorDomains} {
+			if err := config.ValidateDomains(ds); err != nil {
+				return nil, fmt.Errorf("agent %s: %w", a.ID, err)
+			}
 		}
 		for _, rule := range a.HostSync {
 			for _, ex := range rule.ExcludeKeys {

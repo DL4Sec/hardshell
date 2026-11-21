@@ -3,23 +3,22 @@ package main
 import (
 	"flag"
 	"fmt"
-	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/dl4sec/agentbox/internal/agent"
+	"github.com/dl4sec/agentbox/internal/config"
 	"github.com/dl4sec/agentbox/internal/driver"
 	"github.com/dl4sec/agentbox/internal/hardening"
 	"github.com/dl4sec/agentbox/internal/session"
 )
 
-const version = "0.3.0-phase3"
+const version = "0.4.0-phase4"
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -32,6 +31,12 @@ func run(args []string) int {
 	}
 
 	switch args[0] {
+	case "config":
+		if err := configCommand(args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "[agentbox]", err)
+			return 2
+		}
+		return 0
 	case "run":
 		return runSubcommand(args[1:])
 	case "--claude":
@@ -39,7 +44,7 @@ func run(args []string) int {
 	case "--opencode":
 		return runSubcommand(append([]string{"--opencode", "--"}, args[1:]...))
 	case "shell":
-		return runShellSubcommand(args[1:])
+		return launch(args[1:], true)
 	case "version", "--version", "-v":
 		fmt.Printf("agentbox v%s\n", version)
 		return 0
@@ -53,66 +58,26 @@ func run(args []string) int {
 	}
 }
 
-func runShellSubcommand(args []string) int {
-	fs := flag.NewFlagSet("shell", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	workDirFlag := fs.String("dir", ".", "Host workspace directory to mount at /workspace")
-	networkFlag := fs.String("network", string(hardening.NetworkAgentOnly), "Network policy: agent-only, offline, unrestricted")
-	gitFlag := fs.String("git", string(hardening.GitReadOnly), "Git policy: read-only, local-only, unrestricted")
-	kernelFlag := fs.String("kernel", "", "Path to guest Linux kernel image (vmlinuz)")
-	initrdFlag := fs.String("initrd", "", "Path to guest initramfs image (initramfs.cpio.gz)")
-	cpusFlag := fs.Uint("cpus", 0, "Guest vCPUs (default 4)")
-	memoryFlag := fs.String("memory", "", "Guest memory in MiB, or with M/G suffix (default 2048)")
-	quietFlag := fs.Bool("q", false, "Hide startup progress")
-	quietLongFlag := fs.Bool("quiet", false, "Hide startup progress")
-
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-
-	shellArgs := []string{
-		"--dir", *workDirFlag,
-		"--network", *networkFlag,
-		"--git", *gitFlag,
-		"-i",
-	}
-	if *quietFlag || *quietLongFlag {
-		shellArgs = append(shellArgs, "-q")
-	}
-	if *cpusFlag != 0 {
-		shellArgs = append(shellArgs, "--cpus", strconv.FormatUint(uint64(*cpusFlag), 10))
-	}
-	if *memoryFlag != "" {
-		shellArgs = append(shellArgs, "--memory", *memoryFlag)
-	}
-	if *kernelFlag != "" {
-		shellArgs = append(shellArgs, "--kernel", *kernelFlag)
-	}
-	if *initrdFlag != "" {
-		shellArgs = append(shellArgs, "--initrd", *initrdFlag)
-	}
-	shellArgs = append(shellArgs, "--", "/bin/sh", "-l")
-	return runSubcommand(shellArgs)
+func runSubcommand(args []string) int {
+	return launch(args, false)
 }
 
-func runSubcommand(args []string) int {
+func launch(args []string, shell bool) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
+	var diagnostics strings.Builder
+	fs.SetOutput(&diagnostics)
 
 	workDirFlag := fs.String("dir", ".", "Host workspace directory to mount at /workspace")
 	agentFlag := fs.String("agent", "", "Coding agent ID from registry (claude, opencode)")
 	claudeFlag := fs.Bool("claude", false, "Shorthand for --agent=claude")
 	opencodeFlag := fs.Bool("opencode", false, "Shorthand for --agent=opencode")
-	networkFlag := fs.String("network", string(hardening.NetworkAgentOnly), "Network policy: agent-only, offline, unrestricted")
-	gitFlag := fs.String("git", string(hardening.GitReadOnly), "Git policy: read-only, local-only, unrestricted")
+	profileFlag := fs.String("profile", "", "Named host sandbox profile")
 	interactiveFlag := fs.Bool("i", false, "Run in interactive PTY mode")
 	interactiveLongFlag := fs.Bool("interactive", false, "Run in interactive PTY mode")
 	kernelFlag := fs.String("kernel", "", "Path to guest Linux kernel image (vmlinuz)")
 	initrdFlag := fs.String("initrd", "", "Path to guest initramfs image (initramfs.cpio.gz)")
-	cpusFlag := fs.Uint("cpus", 0, "Guest vCPUs (default 4)")
-	memoryFlag := fs.String("memory", "", "Guest memory in MiB, or with M/G suffix (default 2048)")
 	quietFlag := fs.Bool("q", false, "Hide startup progress")
-	quietLongFlag := fs.Bool("quiet", false, "Hide startup progress")
+	fs.BoolVar(quietFlag, "quiet", false, "Hide startup progress")
 
 	// Split flags before "--" if explicitly provided
 	flagArgs := args
@@ -128,6 +93,20 @@ func runSubcommand(args []string) int {
 	}
 
 	if err := fs.Parse(flagArgs); err != nil {
+		k := strings.TrimPrefix(err.Error(), "flag provided but not defined: -")
+		switch k {
+		case "git", "network", "memory", "cpus":
+			field := k
+			if k == "memory" {
+				field = "memory_mb"
+			}
+			fmt.Fprintf(os.Stderr, "[agentbox] --%s was removed. Use 'agentbox config profile set NAME %s VALUE', then launch with --profile NAME.\n", k, field)
+			return 2
+		}
+		fmt.Fprint(os.Stderr, diagnostics.String())
+		if err == flag.ErrHelp {
+			return 0
+		}
 		return 2
 	}
 	if !hasDashDash {
@@ -140,24 +119,13 @@ func runSubcommand(args []string) int {
 		return 2
 	}
 
-	netPolicy, err := hardening.ParseNetworkPolicy(*networkFlag)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox] %v\n", err)
-		return 2
+	if shell {
+		if selectedAgentID != "" || len(passthroughArgs) > 0 {
+			fmt.Fprintln(os.Stderr, "[agentbox] shell takes no agent or command")
+			return 2
+		}
+		passthroughArgs = []string{"/bin/sh", "-l"}
 	}
-
-	gitPolicy, err := hardening.ParseGitPolicy(*gitFlag)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox] %v\n", err)
-		return 2
-	}
-
-	memoryMiB, err := parseMemoryMiB(*memoryFlag)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox] %v\n", err)
-		return 2
-	}
-	resources := driver.VMResources{CPUs: *cpusFlag, MemoryMiB: memoryMiB}
 
 	resolvedDir, err := resolveWorkspaceDir(*workDirFlag)
 	if err != nil {
@@ -165,7 +133,34 @@ func runSubcommand(args []string) int {
 		return 1
 	}
 
-	p := session.NewProgress(os.Stderr, session.IsTerminal(int(os.Stderr.Fd())), *quietFlag || *quietLongFlag)
+	root, err := agent.DefaultHostConfigRoot()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	path := config.FilePath(root)
+	if err := config.Init(path); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if err := checkWorkspace(resolvedDir, root); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	policy, err := resolveConfig(path, *profileFlag, selectedAgentID)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "[agentbox]", err)
+		return 2
+	}
+	netPolicy, gitPolicy := hardening.NetworkPolicy(policy.Network), hardening.GitPolicy(policy.Git)
+	resources := driver.VMResources{CPUs: policy.CPUs, MemoryMiB: policy.Memory}
+	quiet := policy.Quiet
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "q" || f.Name == "quiet" {
+			quiet = *quietFlag
+		}
+	})
+	p := session.NewProgress(os.Stderr, session.IsTerminal(int(os.Stderr.Fd())), quiet)
 	defer p.Finish()
 	// fail marks the active step as failed, then prints the error below it.
 	fail := func(code int, format string, args ...any) int {
@@ -186,7 +181,11 @@ func runSubcommand(args []string) int {
 	if netPolicy == hardening.NetworkAgentOnly {
 		p.Step("Starting egress proxy")
 	}
-	proxyAddr, cleanupProxy, err := eng.StartEgressProxy(netPolicy, nil, nil)
+	var rules hardening.EgressPolicy
+	if policy.Egress != nil {
+		rules = *policy.Egress
+	}
+	proxyAddr, cleanupProxy, err := eng.StartEgressProxy(netPolicy, rules)
 	if err != nil {
 		return fail(1, "failed to start egress proxy: %v", err)
 	}
@@ -203,10 +202,10 @@ func runSubcommand(args []string) int {
 		})
 	}
 
-	interactive := *interactiveFlag || *interactiveLongFlag
+	interactive := shell || *interactiveFlag || *interactiveLongFlag
 	var spec driver.GuestBootSpec
 	var mounts []driver.MountSpec
-
+	var ruleBindings map[string]string
 	if selectedAgentID != "" {
 		p.Step(fmt.Sprintf("Preparing %s config", selectedAgentID))
 		reg, err := agent.LoadDefaultRegistry()
@@ -229,14 +228,21 @@ func runSubcommand(args []string) int {
 
 		// Inject global sandbox boundary rules into isolated host agent config dir (never into /workspace)
 		if len(prepared.Mounts) > 0 && profile.GlobalRuleRel != "" {
-			if _, err := session.InjectGlobalAgentRules(
+			sessionDir, err := os.MkdirTemp(root, "session-")
+			if err != nil {
+				return fail(1, "%v", err)
+			}
+			defer os.RemoveAll(sessionDir)
+			const guestSession = "/run/agentbox/session"
+			if _, err := session.StageAgentRules(sessionDir,
 				prepared.Mounts[0].HostPath,
 				profile.GlobalRuleRel,
-				string(netPolicy),
-				string(gitPolicy),
+				policy.Effective, policy.Egress,
 			); err != nil {
-				p.Logf("[agentbox] warning: failed to inject global agent rules: %v", err)
+				return fail(1, "stage agent rules: %v", err)
 			}
+			extraMounts = append(extraMounts, driver.MountSpec{Tag: "session_files", HostPath: sessionDir, GuestPath: guestSession, ReadOnly: true})
+			ruleBindings = map[string]string{filepath.Join(prepared.Mounts[0].GuestPath, profile.GlobalRuleRel): guestSession + "/agent-rules.md"}
 		}
 
 		extraMounts = append(extraMounts, prepared.Mounts...)
@@ -249,6 +255,7 @@ func runSubcommand(args []string) int {
 		if err != nil {
 			return fail(1, "failed to build boot spec: %v", err)
 		}
+		spec.FileBindings = ruleBindings
 		p.Done()
 	} else {
 		if len(passthroughArgs) == 0 {
@@ -458,26 +465,6 @@ func resolveImageAssets(kernelOverride, initrdOverride string) (driver.ImageAsse
 	return driver.ImageAssets{}, "", fmt.Errorf("guest kernel/initramfs not found; run `make guest` first")
 }
 
-// parseMemoryMiB parses --memory: plain MiB ("4096") or an M/G suffix ("512M", "4G").
-// Empty means unset (0, driver default).
-func parseMemoryMiB(s string) (uint64, error) {
-	if s == "" {
-		return 0, nil
-	}
-	num, mult := s, uint64(1)
-	switch strings.ToUpper(s[len(s)-1:]) {
-	case "G":
-		num, mult = s[:len(s)-1], 1024
-	case "M":
-		num = s[:len(s)-1]
-	}
-	n, err := strconv.ParseUint(num, 10, 64)
-	if err != nil || n == 0 || n > math.MaxUint64/mult {
-		return 0, fmt.Errorf("invalid --memory %q: want a positive integer of MiB or an M/G suffix (e.g. 4096, 512M, 4G)", s)
-	}
-	return n * mult, nil
-}
-
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
@@ -492,8 +479,9 @@ func printUsage(out *os.File) {
 	fmt.Fprintln(out, "Usage:")
 	fmt.Fprintln(out, "  agentbox --claude [agent-args...]")
 	fmt.Fprintln(out, "  agentbox --opencode [agent-args...]")
-	fmt.Fprintln(out, "  agentbox run [-q] [--claude | --opencode | --agent=<id>] [--network=<agent-only|offline|unrestricted>] [--git=<read-only|local-only|unrestricted>] [--cpus <n>] [--memory <size>] [--dir <path>] [-- <args...>]")
-	fmt.Fprintln(out, "  agentbox run [-i] [--network=...] [--git=...] [--cpus <n>] [--memory <size>] [--dir <path>] -- <command> [args...]")
-	fmt.Fprintln(out, "  agentbox shell [--network=...] [--git=...] [--cpus <n>] [--memory <size>] [--dir <path>]")
+	fmt.Fprintln(out, "  agentbox run [-q] [--claude | --opencode | --agent=<id>] [--profile NAME] [--dir PATH] [-- <args...>]")
+	fmt.Fprintln(out, "  agentbox run [-i] [--profile NAME] [--dir PATH] -- <command> [args...]")
+	fmt.Fprintln(out, "  agentbox shell [--profile NAME] [--dir PATH]")
+	fmt.Fprintln(out, "  agentbox config --help")
 	fmt.Fprintln(out, "  agentbox version")
 }

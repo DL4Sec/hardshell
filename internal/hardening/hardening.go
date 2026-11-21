@@ -1,7 +1,6 @@
 package hardening
 
 import (
-	"fmt"
 	"os"
 
 	"github.com/dl4sec/agentbox/internal/agent"
@@ -17,20 +16,6 @@ const (
 	NetworkUnrestricted NetworkPolicy = "unrestricted"
 )
 
-// ParseNetworkPolicy validates and normalizes a --network flag value.
-func ParseNetworkPolicy(val string) (NetworkPolicy, error) {
-	switch NetworkPolicy(val) {
-	case "", NetworkAgentOnly:
-		return NetworkAgentOnly, nil
-	case NetworkOffline:
-		return NetworkOffline, nil
-	case NetworkUnrestricted:
-		return NetworkUnrestricted, nil
-	default:
-		return "", fmt.Errorf("invalid network policy %q (must be agent-only, offline, or unrestricted)", val)
-	}
-}
-
 // GitPolicy defines repository write and remote credential rules for the micro-VM.
 type GitPolicy string
 
@@ -40,23 +25,9 @@ const (
 	GitUnrestricted GitPolicy = "unrestricted"
 )
 
-// ParseGitPolicy validates and normalizes a --git flag value.
-func ParseGitPolicy(val string) (GitPolicy, error) {
-	switch GitPolicy(val) {
-	case "", GitReadOnly:
-		return GitReadOnly, nil
-	case GitLocalOnly:
-		return GitLocalOnly, nil
-	case GitUnrestricted:
-		return GitUnrestricted, nil
-	default:
-		return "", fmt.Errorf("invalid git policy %q (must be read-only, local-only, or unrestricted)", val)
-	}
-}
-
 // HardeningEngine centralizes network, Git, and filesystem security enforcement.
 type HardeningEngine interface {
-	StartEgressProxy(policy NetworkPolicy, allowedDomains, blockedDomains []string) (proxyAddr string, cleanup func(), err error)
+	StartEgressProxy(policy NetworkPolicy, rules EgressPolicy) (proxyAddr string, cleanup func(), err error)
 	BuildMounts(gitPolicy GitPolicy, workspacePath string, extraMounts []driver.MountSpec) ([]driver.MountSpec, error)
 	BuildGuestBootSpec(prepared agent.PreparedAgent, gitPolicy GitPolicy, networkPolicy NetworkPolicy, proxyAddr string, mounts []driver.MountSpec) (driver.GuestBootSpec, error)
 	VerifyWorkspaceSymlinks(workspacePath string) ([]string, error)
