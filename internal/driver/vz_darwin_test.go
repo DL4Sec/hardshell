@@ -82,7 +82,7 @@ func TestVZDriverBootMountAndExitCode(t *testing.T) {
 		Env: map[string]string{
 			"TEST_ENV": "ok",
 		},
-		GitMode:     "unrestricted",
+		GitMode:     "local-only",
 		Interactive: false,
 	}
 
@@ -139,7 +139,7 @@ func TestVZDriverCustomResources(t *testing.T) {
 		AgentBinary: "/bin/sh",
 		AgentArgs:   []string{"-c", "echo cpus=$(nproc); grep MemTotal /proc/meminfo"},
 		WorkDir:     "/workspace",
-		GitMode:     "unrestricted",
+		GitMode:     "local-only",
 	}
 	if err := drv.Init(assets, mounts, spec, VMResources{CPUs: 2, MemoryMiB: 1024}); err != nil {
 		t.Fatalf("Init: %v", err)

@@ -1,8 +1,6 @@
 package hardening
 
 import (
-	"os"
-
 	"github.com/dl4sec/agentbox/internal/agent"
 	"github.com/dl4sec/agentbox/internal/driver"
 )
@@ -16,13 +14,12 @@ const (
 	NetworkUnrestricted NetworkPolicy = "unrestricted"
 )
 
-// GitPolicy defines repository write and remote credential rules for the micro-VM.
+// GitPolicy controls repository metadata writes. Neither mode forwards host Git credentials.
 type GitPolicy string
 
 const (
-	GitReadOnly     GitPolicy = "read-only"
-	GitLocalOnly    GitPolicy = "local-only"
-	GitUnrestricted GitPolicy = "unrestricted"
+	GitReadOnly  GitPolicy = "read-only"
+	GitLocalOnly GitPolicy = "local-only"
 )
 
 // HardeningEngine centralizes network, Git, and filesystem security enforcement.
@@ -34,15 +31,11 @@ type HardeningEngine interface {
 }
 
 // Engine is the standard implementation of HardeningEngine.
-type Engine struct {
-	LookupEnv func(string) (string, bool)
-}
+type Engine struct{}
 
 // NewEngine creates a new HardeningEngine instance.
 func NewEngine() *Engine {
-	return &Engine{
-		LookupEnv: os.LookupEnv,
-	}
+	return &Engine{}
 }
 
 // BuildGuestBootSpec compiles a unified GuestBootSpec from agent, Git, and network policies.
@@ -53,18 +46,15 @@ func (e *Engine) BuildGuestBootSpec(
 	proxyAddr string,
 	mounts []driver.MountSpec,
 ) (driver.GuestBootSpec, error) {
-	lookup := e.LookupEnv
-	if lookup == nil {
-		lookup = os.LookupEnv
+	if err := gitPolicy.validate(); err != nil {
+		return driver.GuestBootSpec{}, err
 	}
-
-	scopedEnv := FilterGitEnv(gitPolicy, prepared.Env, lookup)
 
 	return driver.GuestBootSpec{
 		AgentBinary:    prepared.Binary,
 		AgentArgs:      prepared.Args,
 		WorkDir:        "/workspace",
-		Env:            scopedEnv,
+		Env:            FilterGitEnv(prepared.Env),
 		GitMode:        string(gitPolicy),
 		HTTPProxy:      proxyAddr,
 		NetworkEnabled: networkPolicy != NetworkOffline,

@@ -265,7 +265,7 @@ func launch(args []string, shell bool) int {
 		if err != nil {
 			return fail(1, "failed to build mounts: %v", err)
 		}
-		scopedEnv := hardening.FilterGitEnv(gitPolicy, map[string]string{}, os.LookupEnv)
+		scopedEnv := hardening.FilterGitEnv(nil)
 		spec = driver.GuestBootSpec{
 			AgentBinary:    passthroughArgs[0],
 			AgentArgs:      passthroughArgs[1:],

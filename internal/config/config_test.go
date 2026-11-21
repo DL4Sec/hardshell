@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -51,5 +52,27 @@ func TestInvalidGlobalRemainsUntouched(t *testing.T) {
 		if err != nil || string(b) != data {
 			t.Fatal("changed invalid document")
 		}
+	}
+}
+
+func TestUnrestrictedGitRejectedEvenInInactiveProfile(t *testing.T) {
+	path := testPath(t)
+	if err := Apply(path, Edit{Op: "set", Key: "profiles.permissive.git", Value: "unrestricted"}); err == nil {
+		t.Fatal("accepted unrestricted Git edit")
+	}
+	g, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := g.Profiles["permissive"]
+	if p.Network != "unrestricted" || p.Git != "local-only" {
+		t.Fatalf("permissive profile changed: %+v", p)
+	}
+	data := strings.Replace(string(template), "git: local-only", "git: unrestricted", 1)
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "profiles.permissive.git") || !strings.Contains(err.Error(), "read-only or local-only") {
+		t.Fatalf("expected an actionable Git policy error, got %v", err)
 	}
 }

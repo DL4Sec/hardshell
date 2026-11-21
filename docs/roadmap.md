@@ -67,7 +67,7 @@ Phase 9: Multi-Platform Hypervisor Drivers (Linux KVM & Windows Hyper-V)
 - [x] Implement `internal/hardening` (`HardeningEngine`, `NetworkPolicy`, `GitPolicy`)
 - [x] Implement host-side SNI/HTTP `CONNECT` egress proxy (`internal/hardening/network.go`) returning `HTTP/1.1 403 Forbidden` with `X-AgentBox-Block-Reason`
 - [x] Isolate `claude.ai` connectors according to `--network`: `disableClaudeAiConnectors` guest override (`restricted_network_overrides`) plus egress denylist for `mcp-proxy.anthropic.com` (`DefaultBlockedDomains`)
-- [x] Implement multi-mount `.git` read-only isolation (`--git=read-only|local-only|unrestricted`) and credential filtering (`internal/hardening/git.go`)
+- [x] Support read-only Git metadata or local commits without forwarding host Git/SSH credentials.
 - [x] Implement post-session workspace symlink escape scanner (`internal/hardening/filesystem.go`)
 - [x] Implement global sandbox boundary rule injection into isolated guest agent config (`internal/session/agent_rules.go`)
 - [x] Wire `VirtioNet` NAT attachment (`internal/driver/vz_darwin.go`), guest DHCP + gateway proxy routing (`guest/init/main.go`), and `--network` / `--git` CLI flags (`cmd/agentbox/main.go`)
@@ -82,7 +82,6 @@ Phase 9: Multi-Platform Hypervisor Drivers (Linux KVM & Windows Hyper-V)
 - [x] Versioned global bootstrap, strict validation, named profiles, `show`/`validate`, and atomic host CLI editing. Protect the active default from deletion.
 - [x] Profile-based `driver.VMResources` (default 2 CPUs, 2048 MiB); one resolver across launch modes and preview.
 - [x] Registry-specific provider grants and disabled-connector blocks; editable shared endpoint lists, block precedence and session-specific agent guidance.
-- [ ] Support explicit host-configured connector opt-in under filtered networking with guest-side per-provider tool scoping via read-only managed settings.
 - [x] Startup progress checklist with per-step timings (host steps + guest `STATUS` milestones over `hvc1`) and `-q` / `--quiet`
 
 ---
@@ -142,6 +141,7 @@ Phase 9: Multi-Platform Hypervisor Drivers (Linux KVM & Windows Hyper-V)
 ## Backlog (Unscheduled)
 Tasks identified but not yet assigned to a phase. Move an item into a phase once its design is settled.
 
+- [ ] Let users explicitly enable selected connectors while keeping filtered networking.
 - [ ] Investigate boot failures with large `GuestBootSpec` payloads. Long agent arguments, environment values, or mount lists can push `agentbox.spec` past the kernel command-line limit, leaving `/init` unable to decode it. Reproduce with a large payload and verify it reaches the guest intact. One possible fix is to deliver the spec over a one-shot VM socket instead of the command line.
 
 - [ ] Remote Worker Mode: let external IDEs and coding agent apps use the isolated VM as a remote workspace. Keep the connection transport-agnostic; SSH is a possible option.

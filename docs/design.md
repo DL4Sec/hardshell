@@ -71,7 +71,7 @@ To keep initial engineering focused on rock-solid runtime containment, features 
 | **Agent Credential Theft** | Malicious `npm` postinstall script reads `ANTHROPIC_API_KEY` or `~/.claude/.credentials.json` (`refreshToken`) inside the VM. | **Host-Side Credential Broker *(Phase 7)*:** Guest receives only an ephemeral placeholder token and routes LLM calls via `*_BASE_URL` to a host L7 gateway that injects real headers and holds the OAuth `refreshToken` exclusively on the host. |
 | **Symlink Escape** | Agent creates a symlink in `/workspace` pointing outside the project. | Host-side teardown checks flag links resolving outside the shared project directory. |
 | **Supply Chain Execution** | Agent downloads a compromised package during experimentation. | **Isolated Runtime:** Malicious post-install code executes exclusively inside the guest VM environment. |
-| **Unauthorized Remote Push** | Injected agent executes `git push origin main` containing backdoor payloads. | **Git Hardening:** Separate RO VirtioFS mounts and SSH/Git credential withholding block remote push actions naturally. |
+| **Unauthorized Remote Push** | An agent attempts to push changes without review. | Neither Git mode supplies host Git/SSH credentials. This reduces access to authenticated remotes but is not a network-level prohibition on pushes. |
 | **Deferred Host Execution** | Injected agent modifies `./package.json` to include a malicious `pretest` hook. | **Post-Session Agentic Audit *(Phase 8)*:** Spawns a fresh, tool-disabled agent session over `.gitignore`-filtered workspace diffs upon exit. |
 
 ## 3. Architecture & Subsystems
@@ -133,7 +133,7 @@ type GuestBootSpec struct {
     AgentArgs   []string          `json:"agent_args"`
     WorkDir     string            `json:"work_dir"`
     Env         map[string]string `json:"env"`
-    GitMode     string            `json:"git_mode"` // "read-only", "local-only", "unrestricted"
+    GitMode     string            `json:"git_mode"` // "read-only", "local-only"
     HTTPProxy   string            `json:"http_proxy"`
     Interactive bool              `json:"interactive"`
     Mounts      []MountSpec       `json:"mounts,omitempty"`
@@ -189,17 +189,12 @@ To keep v1 simple and avoid TLS man-in-the-middle (MITM) certificate installatio
 
 #### 2. Git Hardening Profiles (Multi-Mount & Credential Isolation Model)
 
-Git hardening operates purely at the VirtioFS mount layer and credential injection level without brittle command interception:
+Git policy controls the project's Git metadata. Neither mode forwards host Git tokens, the SSH directory, or an SSH agent socket. Network access is controlled separately.
 
 - **`git: read-only`** *(default)*:
-  - Mounts `/workspace/.git` via a separate read-only VirtioFS share (or guest read-only bind mount).
-  - Strictly withholds host SSH keys (`~/.ssh`), Git credential helper tokens and ambient Git environment variables from the guest VM.
-  - Any attempted `git push`, `git commit` or `.git/hooks` modification fails naturally at the filesystem or credential layer.
+   - Overlays an existing `.git` directory with a read-only VirtioFS share; tracked files remain editable.
 - **`git: local-only`**:
-  - Mounts `/workspace/.git` with read/write access to allow local commits (`git commit`, `git branch`, `git checkout`) inside the VM.
-  - Strictly withholds host SSH keys (`~/.ssh`) and Git authentication tokens from the VM environment so remote push/fetch commands fail cleanly.
-- **`git: unrestricted`**:
-  - Mounts `.git` with full read/write access and forwards host Git/SSH credentials into the VM to allow seamless remote synchronization.
+   - Leaves `.git` writable in the project share, allowing local commits and branches.
 
 #### 3. Filesystem Hardening
 
