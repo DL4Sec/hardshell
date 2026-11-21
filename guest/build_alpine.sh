@@ -152,7 +152,7 @@ for main_pkg in \
 done
 install_apk_into_rootfs "community" "${APKINDEX_COMMUNITY}" "ripgrep"
 
-# Copy essential kernel modules (fuse, virtiofs, virtio-rng, virtio_net, vsock)
+# Copy essential kernel modules (fuse, virtiofs, virtio-rng, virtio_net)
 KVER_DIR="$(find "${KERNEL_EXTRACT_DIR}/lib/modules" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
 if [[ -n "${KVER_DIR}" ]]; then
 	KVER="$(basename "${KVER_DIR}")"
@@ -167,8 +167,7 @@ if [[ -n "${KVER_DIR}" ]]; then
 		"kernel/drivers/char/hw_random" \
 		"kernel/drivers/net" \
 		"kernel/net/core" \
-		"kernel/net/packet" \
-		"kernel/net/vmw_vsock"; do
+		"kernel/net/packet"; do
 		if [[ -d "${KVER_DIR}/${rel_dir}" ]]; then
 			mkdir -p "${DEST_MOD_DIR}/$(dirname "${rel_dir}")"
 			cp -a "${KVER_DIR}/${rel_dir}" "${DEST_MOD_DIR}/${rel_dir}"

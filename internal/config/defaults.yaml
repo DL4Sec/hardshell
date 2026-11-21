@@ -1,0 +1,33 @@
+version: 1
+default_profile: agent-only
+
+defaults:
+  cpus: 2
+  memory_mb: 2048
+  quiet: false
+
+profiles:
+  agent-only:
+    network: agent-only
+    git: read-only
+  strict:
+    network: offline
+    git: read-only
+  permissive:
+    network: unrestricted
+    git: local-only
+
+hardening:
+  # Shared grants for filtered sessions. Agent-specific endpoints come from the registry.
+  allowed_domains:
+    - registry.npmjs.org
+    - pypi.org
+    - files.pythonhosted.org
+    - proxy.golang.org
+    - sum.golang.org
+    - github.com
+    - objects.githubusercontent.com
+    - raw.githubusercontent.com
+    - dl-cdn.alpinelinux.org
+  # blocked_domains:
+  #   - example.org

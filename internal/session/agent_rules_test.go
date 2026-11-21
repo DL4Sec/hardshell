@@ -1,7 +1,9 @@
 package session
 
 import (
+	"github.com/dl4sec/agentbox/internal/config"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -11,7 +13,7 @@ func TestInjectGlobalAgentRulesIdempotentAndPreservesUserContent(t *testing.T) {
 	rulePath := "CLAUDE.md"
 
 	// 1. Fresh injection
-	writtenPath, err := InjectGlobalAgentRules(cfgDir, rulePath, "agent-only", "read-only")
+	writtenPath, err := StageAgentRules(t.TempDir(), cfgDir, rulePath, config.Effective{Network: "agent-only", Git: "read-only"}, nil)
 	if err != nil {
 		t.Fatalf("InjectGlobalAgentRules(1): %v", err)
 	}
@@ -26,15 +28,20 @@ func TestInjectGlobalAgentRulesIdempotentAndPreservesUserContent(t *testing.T) {
 
 	// 2. Append custom user instructions and re-inject with updated policy
 	withUserNotes := string(content1) + "\n# User Custom Preferences\nAlways use gofmt.\n"
-	if err := os.WriteFile(writtenPath, []byte(withUserNotes), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(cfgDir, rulePath), []byte(withUserNotes), 0o600); err != nil {
 		t.Fatalf("WriteFile(user notes): %v", err)
 	}
 
-	if _, err := InjectGlobalAgentRules(cfgDir, rulePath, "offline", "local-only"); err != nil {
+	second, err := StageAgentRules(t.TempDir(), cfgDir, rulePath, config.Effective{Network: "offline", Git: "local-only", Profile: "dev"}, nil)
+	if err != nil {
 		t.Fatalf("InjectGlobalAgentRules(2): %v", err)
 	}
 
-	content2, err := os.ReadFile(writtenPath)
+	first, err := os.ReadFile(writtenPath)
+	if err != nil || string(first) != string(content1) {
+		t.Fatal("concurrent launch overwrote first session's rules")
+	}
+	content2, err := os.ReadFile(second)
 	if err != nil {
 		t.Fatalf("ReadFile(2): %v", err)
 	}

@@ -3,6 +3,8 @@ package hardening
 import (
 	"bufio"
 	"fmt"
+	"github.com/dl4sec/agentbox/internal/agent"
+	"github.com/dl4sec/agentbox/internal/config"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -26,7 +28,7 @@ func TestEgressProxyAllowAndBlock(t *testing.T) {
 	}
 
 	eng := NewEngine()
-	proxyURLStr, cleanup, err := eng.StartEgressProxy(NetworkAgentOnly, []string{"127.0.0.1", "api.anthropic.com"}, nil)
+	proxyURLStr, cleanup, err := eng.StartEgressProxy(NetworkAgentOnly, EgressPolicy{Allowed: []string{"127.0.0.1", "api.anthropic.com"}})
 	if err != nil {
 		t.Fatalf("StartEgressProxy: %v", err)
 	}
@@ -93,7 +95,7 @@ func TestEgressProxyAllowAndBlock(t *testing.T) {
 func TestEgressProxyBlocksConnectorProxy(t *testing.T) {
 	eng := NewEngine()
 	// Default allow/deny lists: "anthropic.com" is allowed by suffix, mcp-proxy is denied.
-	proxyURLStr, cleanup, err := eng.StartEgressProxy(NetworkAgentOnly, nil, nil)
+	proxyURLStr, cleanup, err := eng.StartEgressProxy(NetworkAgentOnly, claudeRules(t))
 	if err != nil {
 		t.Fatalf("StartEgressProxy: %v", err)
 	}
@@ -132,7 +134,7 @@ func TestEgressProxyBlocksConnectorProxy(t *testing.T) {
 }
 
 func TestEgressRulesCheck(t *testing.T) {
-	rules := egressRules{allow: normalizeDomains(DefaultAllowedDomains), deny: normalizeDomains(DefaultBlockedDomains)}
+	rules := claudeRules(t)
 	cases := map[string]string{
 		"api.anthropic.com":         "",
 		"claude.ai":                 "",
@@ -146,6 +148,19 @@ func TestEgressRulesCheck(t *testing.T) {
 			t.Errorf("check(%q) = %q, want %q", host, got, want)
 		}
 	}
+}
+
+func claudeRules(t *testing.T) EgressPolicy {
+	t.Helper()
+	r, err := agent.LoadDefaultRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := ResolveEgress(r, "claude", config.Domains{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func TestExtractTLSSNI(t *testing.T) {

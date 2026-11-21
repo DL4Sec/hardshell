@@ -106,6 +106,18 @@ func runInit() int {
 		}
 		mountedPaths = append(mountedPaths, m.GuestPath)
 	}
+	for dst, src := range spec.FileBindings {
+		f, err := os.OpenFile(dst, os.O_RDONLY|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
+		if err == nil {
+			f.Close()
+			err = syscall.Mount(src, dst, "", syscall.MS_BIND, "")
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[agentbox-init] bind session file %s: %v\n", dst, err)
+			return 1
+		}
+		mountedPaths = append(mountedPaths, dst)
+	}
 	defer func() {
 		_ = os.Chdir("/")
 		syscall.Sync()

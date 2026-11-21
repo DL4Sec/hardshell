@@ -14,17 +14,19 @@ const guestHomeDir = "/root"
 
 // AgentProfile defines the declarative specification for a supported coding agent.
 type AgentProfile struct {
-	ID              string            `json:"id"`
-	Name            string            `json:"name"`
-	Binary          string            `json:"binary"`
-	DefaultArgs     []string          `json:"default_args"`
-	ConfigDirs      []ConfigMapping   `json:"config_dirs"`
-	EnvVars         []string          `json:"env_vars"`
-	DefaultEnv      map[string]string `json:"default_env,omitempty"`
-	HistoryFiles    []string          `json:"history_files"`
-	GlobalRuleRel   string            `json:"global_rule_rel"`
-	HostCredentials *HostCredentials  `json:"host_credentials,omitempty"`
-	HostSync        []HostSyncRule    `json:"host_sync,omitempty"`
+	ID               string            `json:"id"`
+	Name             string            `json:"name"`
+	Binary           string            `json:"binary"`
+	DefaultArgs      []string          `json:"default_args"`
+	ConfigDirs       []ConfigMapping   `json:"config_dirs"`
+	EnvVars          []string          `json:"env_vars"`
+	DefaultEnv       map[string]string `json:"default_env,omitempty"`
+	HistoryFiles     []string          `json:"history_files"`
+	GlobalRuleRel    string            `json:"global_rule_rel"`
+	AllowedDomains   []string          `json:"allowed_domains"`
+	ConnectorDomains []string          `json:"connector_domains"`
+	HostCredentials  *HostCredentials  `json:"host_credentials,omitempty"`
+	HostSync         []HostSyncRule    `json:"host_sync,omitempty"`
 }
 
 // HostCredentials describes where the host agent keeps its login and where the

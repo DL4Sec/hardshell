@@ -6,7 +6,7 @@ Autonomous coding agents run shell commands, install dependencies, and read untr
 
 - **Scoped Workspace:** Only your project folder is mounted at `/workspace`. Your host `~/.ssh`, `~/.aws`, Keychain, and neighboring projects stay completely unreachable.
 - **Same Agent Experience:** Interactive terminal UI, window resizing, and your host login, model, and theme preferences work out of the box.
-- **Network & Git Guardrails:** Outbound traffic is filtered to LLM and package registry domains by default (`--network=agent-only`), and `.git` is mounted read-only (`--git=read-only`) so an injected prompt cannot push code or tamper with git hooks.
+- **Network & Git Guardrails:** The default `agent-only` profile filters proxied traffic to shared developer endpoints and the selected agent’s providers. Git metadata is read-only.
 
 ## Features
 
@@ -17,8 +17,9 @@ Autonomous coding agents run shell commands, install dependencies, and read untr
 - [x] Network Hardening
 - [x] Git Hardening
 - [x] Symlink Escape Protection
-- [ ] Global Configuration & Profiles
+- [x] Global Configuration & Profiles
 - [ ] Zero-Build Image Manager & Self-Updater
+- [ ] Workspace Management
 - [ ] Agent Credential Hardening
 - [ ] Post-Session Security Audit
 - [ ] Multi-Platform Drivers (Linux & Windows)
@@ -26,7 +27,7 @@ Autonomous coding agents run shell commands, install dependencies, and read untr
 
 ## Quickstart (macOS)
 
-**Prerequisites:** macOS 13+ (Apple Silicon or Intel), Go 1.22+, `curl`, `python3`, and Xcode Command Line Tools (`codesign`).
+**Prerequisites:** macOS 13+ (Apple Silicon or Intel), the Go toolchain specified in `go.mod`, `curl`, `python3`, and Xcode Command Line Tools (`codesign`). Build the guest and CLI from the same checkout.
 
 ```bash
 # 1. Build the guest Alpine kernel, initramfs & host-matched agent binaries
@@ -43,20 +44,21 @@ make build
 ### Common Commands
 
 ```bash
-# Allow local git commits inside the VM while keeping remote pushes blocked
-./bin/agentbox run --claude --git=local-only
-
-# Run with unrestricted outbound network access
-./bin/agentbox run --claude --network=unrestricted
+# Configure a profile once and allow local commits
+./bin/agentbox config init --global
+./bin/agentbox config profile add local-dev --from agent-only
+./bin/agentbox config profile set local-dev git local-only
+./bin/agentbox run --claude --profile local-dev
 
 # Run completely offline (no network interface attached)
-./bin/agentbox run --opencode --network=offline
+./bin/agentbox run --opencode --profile strict
 
 # Sandbox a specific project directory
 ./bin/agentbox run --claude --dir ~/Projects/my-app
 
-# Give the VM more compute for large repos or heavy test suites
-./bin/agentbox run --claude --cpus 8 --memory 8G
+# Make local-dev the default and give it more memory
+./bin/agentbox config profile set local-dev memory_mb 8192
+./bin/agentbox config profile default local-dev
 
 # Open an interactive shell inside the sandbox
 ./bin/agentbox shell
@@ -67,7 +69,21 @@ make build
 
 ## User Guide
 
-### Network Policies (`--network`)
+### Config and profiles
+
+The first launch creates `~/.config/agentbox/config.yaml` (schema version `1`, 2 vCPUs, 2048 MiB). The included profiles are `agent-only`, `strict` (offline), and `permissive` (unrestricted networking, local-only Git). Run `agentbox config --help` for the editing commands. You cannot remove the active default: select another profile first.
+
+`--profile NAME` selects a global profile instead of the default. `--dir` selects the directory to mount; changing directories does not change the configuration.
+
+```bash
+agentbox config show --profile local-dev --agent claude
+agentbox config validate
+agentbox config list add --global hardening.allowed_domains packages.example.org
+```
+
+Settings take effect on the next launch. Removing an allow withdraws that grant; a block wins even if another source grants it. A shell or raw command receives no agent-specific grants. For the full editable schema see the [generated defaults](internal/config/defaults.yaml).
+
+### Network policies (profile `network`)
 
 | Mode | Behavior |
 | :--- | :--- |
@@ -75,7 +91,7 @@ make build
 | `offline` | Detaches the VM network card completely for zero-egress runs. |
 | `unrestricted` | Full outbound internet access (including `claude.ai` remote connectors). |
 
-### Git Policies (`--git`)
+### Git policies (profile `git`)
 
 | Mode | Behavior |
 | :--- | :--- |
@@ -90,7 +106,7 @@ AgentBox keeps an isolated home directory for each agent under `~/.config/agentb
 - **Claude Code:** Forwards your login from the macOS Keychain (`Claude Code-credentials`) or `~/.claude/.credentials.json`, plus your model, effort level, theme, output style, and permissions. (OpenCode session mirroring is planned).
 - **One-Time macOS Keychain Prompt:** On first launch, macOS may ask whether `/usr/bin/security` can read `Claude Code-credentials`. Click **Always Allow** so future launches start without prompting.
 - **Host Isolation:** Host MCP servers, hooks, and plugins are not mirrored because they reference host paths and binaries outside the VM.
-- **`claude.ai` Connectors:** Forwarded Claude logins carry your account's `claude.ai` connectors (Slack, Atlassian, Linear, etc.). To prevent data exfiltration, connectors are disabled under `agent-only` and `offline`, and enabled only when you pass `--network=unrestricted`.
+- **`claude.ai` Connectors:** Restricted sessions disable these connectors. Unrestricted networking leaves the choice to the agent's settings.
 
 ## CLI Reference
 
@@ -98,9 +114,10 @@ AgentBox keeps an isolated home directory for each agent under `~/.config/agentb
 Usage:
   agentbox --claude [agent-args...]
   agentbox --opencode [agent-args...]
-  agentbox run [-q] [--claude | --opencode | --agent=<id>] [--network=<mode>] [--git=<mode>] [--cpus <n>] [--memory <size>] [--dir <path>] [-- <args...>]
-  agentbox run [-q] [-i] [--network=<mode>] [--git=<mode>] [--cpus <n>] [--memory <size>] [--dir <path>] -- <command> [args...]
-  agentbox shell [-q] [--network=<mode>] [--git=<mode>] [--cpus <n>] [--memory <size>] [--dir <path>]
+  agentbox run [-q] [--claude | --opencode | --agent=<id>] [--profile NAME] [--dir PATH] [-- <args...>]
+  agentbox run [-q] [-i] [--profile NAME] [--dir PATH] -- <command> [args...]
+  agentbox shell [-q] [--profile NAME] [--dir PATH]
+  agentbox config --help
   agentbox version
 ```
 
@@ -109,10 +126,7 @@ Usage:
 | `--claude` | — | Launch Claude Code inside the sandbox. |
 | `--opencode` | — | Launch OpenCode inside the sandbox. |
 | `--agent <id>` | — | Launch a registered coding agent (`claude`, `opencode`). |
-| `--network <mode>` | `agent-only` | Network policy: `agent-only`, `offline`, or `unrestricted`. |
-| `--git <mode>` | `read-only` | Git policy: `read-only`, `local-only`, or `unrestricted`. |
-| `--cpus <n>` | `4` | Guest vCPUs. |
-| `--memory <size>` | `2048` | Guest memory in MiB, or with an `M`/`G` suffix (`512M`, `8G`). Minimum `512`. |
+| `--profile NAME` | Global `default_profile` | Select the sandbox baseline. Replaces the former `--network`, `--git`, `--cpus`, and `--memory` launch flags. Edit profile `network`, `git`, `cpus`, or `memory_mb` instead. |
 | `--dir <path>` | `.` | Host project directory mounted at `/workspace`. |
 | `-i`, `--interactive` | `false` (`true` for agents/`shell`) | Allocate a guest PTY and forward terminal resize events. |
 | `-q`, `--quiet` | `false` | Hide the startup progress checklist. |

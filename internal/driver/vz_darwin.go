@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	defaultVCPUs     uint   = 4
+	defaultVCPUs     uint   = 2
 	defaultMemoryMiB uint64 = 2048
 )
 

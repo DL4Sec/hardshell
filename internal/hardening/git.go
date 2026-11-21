@@ -1,6 +1,7 @@
 package hardening
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -61,7 +62,9 @@ func BuildGitMounts(gitPolicy GitPolicy, workspacePath string) ([]driver.MountSp
 	switch gitPolicy {
 	case GitReadOnly:
 		gitDir := filepath.Join(workspacePath, ".git")
-		if info, err := os.Stat(gitDir); err == nil && info.IsDir() {
+		if info, err := os.Lstat(gitDir); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%s: refusing a symlinked Git mount", gitDir)
+		} else if err == nil && info.IsDir() {
 			gitMounts = append(gitMounts, driver.MountSpec{
 				Tag:       "workspace_git",
 				HostPath:  gitDir,
