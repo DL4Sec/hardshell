@@ -1,28 +1,22 @@
 # AgentBox
 
-Hardware-isolated micro-VM sandbox for autonomous coding agents.
+**AgentBox** runs your coding agent inside an isolated, lightweight Alpine Linux micro-VM on macOS to protect your host system from indirect prompt injections and credential theft.
 
-**AgentBox** runs your coding agent in a lightweight Alpine Linux micro-VM on macOS. Sub-500 ms VM startup has been observed in local testing; agent startup time varies.
-
-- **Scoped workspace:** Your selected project is mounted at `/workspace`. Edits persist on the host. AgentBox shares the agent's isolated state rather than your home directory.
-- **Interactive agents:** Run Claude Code or OpenCode with terminal rendering and window resizing.
-- **Network & Git Guardrails:** The default `agent-only` profile filters proxied traffic to shared developer endpoints and the selected agent’s providers. Git metadata is read-only.
+- **Scoped workspace:** Only your selected project directory is mounted at `/workspace` where edits persist on the host. Your personal home directory, SSH keys and cloud credentials remain completely hidden while agent state stays isolated.
+- **Transparent interactive experience:** Run your coding agent just as you would natively on your host with full terminal rendering, keyboard shortcuts and window resizing, completely unaware of the underlying micro-VM.
+- **Network & Git guardrails:** Control which external domains the agent can reach over the network and restrict whether it can only read your Git history, make local commits or push changes upstream.
 
 ## Features
 
 - [x] Micro-VM Lifecycle
-- [x] Interactive Console
-- [x] Declarative Agent Registry
-- [x] Network Hardening
-- [x] Git Hardening
-- [x] Post-Session Symlink Escape Detection
-- [x] Global Configuration & Profiles
-- [ ] Zero-Build Image Manager & Self-Updater
+- [x] Interactive Agent Sessions
+- [x] Sandbox Controls and Feedback
+- [x] Global Configuration and Profiles
+- [ ] Installation and Updates
 - [ ] Workspace Management
 - [ ] Agent Credential Hardening
-- [ ] Post-Session Security Audit
-- [ ] Multi-Platform Drivers (Linux & Windows)
-- [ ] Remote Worker Mode for external IDEs and coding agents
+- [ ] Post-Session Workspace Audit
+- [ ] Additional Host Platforms (Linux & Windows)
 
 ## Quickstart (macOS)
 
@@ -75,7 +69,7 @@ The first launch creates `~/.config/agentbox/config.yaml` (schema version `1`, 2
 `--profile NAME` selects a global profile instead of the default. `--dir` selects the directory to mount; changing directories does not change the configuration.
 
 ```bash
-agentbox config show --profile local-dev --agent claude
+agentbox config show --profile permissive
 agentbox config validate
 agentbox config list add --global hardening.allowed_domains packages.example.org
 ```
