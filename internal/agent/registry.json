@@ -100,7 +100,58 @@
       "history_files": [
         "~/.opencode_history"
       ],
-      "global_rule_rel": "AGENTS.md"
+      "global_rule_rel": "AGENTS.md",
+      "host_credentials": {
+        "host_file": "~/.local/share/opencode/opencode.db",
+        "guest_file": "~/.local/share/opencode/opencode.db",
+        "sqlite_tables": [
+          "credential",
+          "account",
+          "account_state",
+          "control_account"
+        ]
+      },
+      "host_sync": [
+        {
+          "host_file": "~/.config/opencode/opencode.jsonc",
+          "guest_file": "~/.config/opencode/opencode.json",
+          "keys": [
+            "*"
+          ],
+          "exclude_keys": [
+            "mcp",
+            "plugins",
+            "skills",
+            "instructions",
+            "references",
+            "worktree",
+            "shell"
+          ],
+          "defaults": {
+            "update": "disable"
+          }
+        },
+        {
+          "host_file": "~/.config/opencode/cli.json",
+          "guest_file": "~/.config/opencode/cli.json",
+          "keys": [
+            "*"
+          ],
+          "exclude_keys": [
+            "plugins",
+            "attention"
+          ]
+        },
+        {
+          "host_file": "~/.local/state/opencode/model.json",
+          "guest_file": "~/.local/state/opencode/model.json",
+          "keys": [
+            "recent",
+            "favorite",
+            "variant"
+          ]
+        }
+      ]
     }
   ]
 }

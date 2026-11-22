@@ -31,10 +31,13 @@ type AgentProfile struct {
 
 // HostCredentials describes where the host agent keeps its login and where the
 // guest expects it. On macOS KeychainService is tried first, then HostFile.
+// When SQLiteTables is non-empty, HostFile and GuestFile name SQLite databases
+// and the listed tables are mirrored from the host database into the guest database.
 type HostCredentials struct {
-	KeychainService string `json:"keychain_service,omitempty"`
-	HostFile        string `json:"host_file"`
-	GuestFile       string `json:"guest_file"`
+	KeychainService string   `json:"keychain_service,omitempty"`
+	HostFile        string   `json:"host_file"`
+	GuestFile       string   `json:"guest_file"`
+	SQLiteTables    []string `json:"sqlite_tables,omitempty"`
 }
 
 // HostSyncRule copies the allowlisted top-level Keys of a host JSON file into the

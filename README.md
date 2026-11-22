@@ -95,11 +95,12 @@ Neither Git mode forwards host Git tokens or shares your SSH directory or agent 
 
 ### Host Login & Preferences
 
-AgentBox persists selected guest settings and history per agent under `~/.config/agentbox/agents/<id>`. Claude also supports host login and preference mirroring:
+AgentBox persists selected guest settings and history per agent under `~/.config/agentbox/agents/<id>` and mirrors your active host login and preferences on launch:
 
 - **Claude Code:** Copies the active login from the macOS Keychain (`Claude Code-credentials`) or `~/.claude/.credentials.json`, plus selected preferences such as model, theme, and permissions. The forwarded credentials are readable inside the guest.
-- **One-Time macOS Keychain Prompt:** On first launch, macOS may ask whether `/usr/bin/security` can read `Claude Code-credentials`. Click **Always Allow** so future launches start without prompting.
-- **Host Isolation:** Host MCP servers, hooks, and plugins are not mirrored because they reference host paths and binaries outside the VM.
+- **OpenCode:** Copies saved provider credentials and accounts from `~/.local/share/opencode/opencode.db` into the guest's isolated database (without copying host session history), plus selected preferences and model choices from `~/.config/opencode/opencode.json(c)`, `~/.config/opencode/cli.json`, and `~/.local/state/opencode/model.json`. The forwarded credentials are readable inside the guest.
+- **One-Time macOS Keychain Prompt (Claude):** On first launch, macOS may ask whether `/usr/bin/security` can read `Claude Code-credentials`. Click **Always Allow** so future launches start without prompting.
+- **Host Isolation:** Host MCP servers, hooks, skills, and plugins are not mirrored because they reference host paths and binaries outside the VM.
 - **`claude.ai` Connectors:** Restricted sessions disable these connectors. Unrestricted networking leaves the choice to the agent's settings.
 
 ## CLI Reference
