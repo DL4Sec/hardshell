@@ -43,6 +43,8 @@ func run(args []string) int {
 		return runSubcommand(append([]string{"--claude", "--"}, args[1:]...))
 	case "--opencode":
 		return runSubcommand(append([]string{"--opencode", "--"}, args[1:]...))
+	case "--codex":
+		return runSubcommand(append([]string{"--codex", "--"}, args[1:]...))
 	case "shell":
 		return launch(args[1:], true)
 	case "version", "--version", "-v":
@@ -68,9 +70,10 @@ func launch(args []string, shell bool) int {
 	fs.SetOutput(&diagnostics)
 
 	workDirFlag := fs.String("dir", ".", "Host workspace directory to mount at /workspace")
-	agentFlag := fs.String("agent", "", "Coding agent ID from registry (claude, opencode)")
+	agentFlag := fs.String("agent", "", "Coding agent ID from registry (claude, opencode, codex)")
 	claudeFlag := fs.Bool("claude", false, "Shorthand for --agent=claude")
 	opencodeFlag := fs.Bool("opencode", false, "Shorthand for --agent=opencode")
+	codexFlag := fs.Bool("codex", false, "Shorthand for --agent=codex")
 	profileFlag := fs.String("profile", "", "Named host sandbox profile")
 	interactiveFlag := fs.Bool("i", false, "Run in interactive PTY mode")
 	interactiveLongFlag := fs.Bool("interactive", false, "Run in interactive PTY mode")
@@ -113,7 +116,7 @@ func launch(args []string, shell bool) int {
 		passthroughArgs = fs.Args()
 	}
 
-	selectedAgentID, err := resolveAgentID(*agentFlag, *claudeFlag, *opencodeFlag)
+	selectedAgentID, err := resolveAgentID(*agentFlag, *claudeFlag, *opencodeFlag, *codexFlag)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[agentbox] %v\n", err)
 		return 2
@@ -259,7 +262,7 @@ func launch(args []string, shell bool) int {
 		p.Done()
 	} else {
 		if len(passthroughArgs) == 0 {
-			return fail(2, "error: missing agent flag (--claude, --opencode) or command (agentbox run -- <cmd> [args...])")
+			return fail(2, "error: missing agent flag (--claude, --opencode, --codex) or command (agentbox run -- <cmd> [args...])")
 		}
 		mounts, err = eng.BuildMounts(gitPolicy, resolvedDir, extraMounts)
 		if err != nil {
@@ -373,7 +376,7 @@ func launch(args []string, shell bool) int {
 	return exitCode
 }
 
-func resolveAgentID(agentFlag string, claudeFlag, opencodeFlag bool) (string, error) {
+func resolveAgentID(agentFlag string, claudeFlag, opencodeFlag, codexFlag bool) (string, error) {
 	count := 0
 	selected := ""
 	if agentFlag != "" {
@@ -388,8 +391,12 @@ func resolveAgentID(agentFlag string, claudeFlag, opencodeFlag bool) (string, er
 		count++
 		selected = "opencode"
 	}
+	if codexFlag {
+		count++
+		selected = "codex"
+	}
 	if count > 1 {
-		return "", fmt.Errorf("cannot specify multiple agents simultaneously (--agent, --claude, --opencode)")
+		return "", fmt.Errorf("cannot specify multiple agents simultaneously (--agent, --claude, --opencode, --codex)")
 	}
 	return selected, nil
 }
@@ -479,7 +486,8 @@ func printUsage(out *os.File) {
 	fmt.Fprintln(out, "Usage:")
 	fmt.Fprintln(out, "  agentbox --claude [agent-args...]")
 	fmt.Fprintln(out, "  agentbox --opencode [agent-args...]")
-	fmt.Fprintln(out, "  agentbox run [-q] [--claude | --opencode | --agent=<id>] [--profile NAME] [--dir PATH] [-- <args...>]")
+	fmt.Fprintln(out, "  agentbox --codex [agent-args...]")
+	fmt.Fprintln(out, "  agentbox run [-q] [--claude | --opencode | --codex | --agent=<id>] [--profile NAME] [--dir PATH] [-- <args...>]")
 	fmt.Fprintln(out, "  agentbox run [-i] [--profile NAME] [--dir PATH] -- <command> [args...]")
 	fmt.Fprintln(out, "  agentbox shell [--profile NAME] [--dir PATH]")
 	fmt.Fprintln(out, "  agentbox config --help")

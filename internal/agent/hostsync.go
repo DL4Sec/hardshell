@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/dl4sec/agentbox/internal/driver"
+	toml "github.com/pelletier/go-toml/v2"
 )
 
 // errHostCredentialsNotFound signals that the host agent is not logged in.
@@ -332,8 +333,9 @@ func resolveHostSyncFile(rawPath, hostHome string) string {
 	return primary
 }
 
-// readJSONObject decodes a JSON or JSONC object file. A missing or empty file
-// yields an empty object. Numbers are kept as json.Number to avoid float rounding.
+// readJSONObject decodes a JSON, JSONC, or TOML object file. A missing or empty
+// file yields an empty object. Numbers in JSON/JSONC are kept as json.Number to
+// avoid float rounding.
 func readJSONObject(p string) (map[string]any, error) {
 	data, err := os.ReadFile(p)
 	if errors.Is(err, os.ErrNotExist) {
@@ -341,6 +343,16 @@ func readJSONObject(p string) (map[string]any, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if strings.HasSuffix(p, ".toml") {
+		if len(bytes.TrimSpace(data)) == 0 {
+			return map[string]any{}, nil
+		}
+		obj := map[string]any{}
+		if err := toml.Unmarshal(data, &obj); err != nil {
+			return nil, fmt.Errorf("parse TOML: %w", err)
+		}
+		return obj, nil
 	}
 	cleaned := bytes.TrimSpace(stripJSONC(data))
 	if len(cleaned) == 0 {
@@ -433,13 +445,28 @@ func stripJSONC(in []byte) []byte {
 	return out
 }
 
-// writeJSONObject writes obj as indented JSON, skipping the write when unchanged.
+// writeJSONObject writes obj as indented JSON (or TOML when p ends with .toml),
+// skipping the write when unchanged.
 func writeJSONObject(p string, obj map[string]any) error {
-	data, err := json.MarshalIndent(obj, "", "  ")
-	if err != nil {
-		return err
+	var (
+		data []byte
+		err  error
+	)
+	if strings.HasSuffix(p, ".toml") {
+		data, err = toml.Marshal(obj)
+		if err != nil {
+			return err
+		}
+		if len(data) > 0 && data[len(data)-1] != '\n' {
+			data = append(data, '\n')
+		}
+	} else {
+		data, err = json.MarshalIndent(obj, "", "  ")
+		if err != nil {
+			return err
+		}
+		data = append(data, '\n')
 	}
-	data = append(data, '\n')
 	if existing, err := os.ReadFile(p); err == nil && bytes.Equal(existing, data) {
 		return nil
 	}

@@ -29,9 +29,10 @@ make guest
 # 2. Build and sign the agentbox CLI
 make build
 
-# 3. Launch Claude Code or OpenCode in the current directory
+# 3. Launch Claude Code, OpenCode, or Codex CLI in the current directory
 ./bin/agentbox --claude
 ./bin/agentbox --opencode
+./bin/agentbox --codex
 ```
 
 ### Common Commands
@@ -99,9 +100,10 @@ AgentBox persists selected guest settings and history per agent under `~/.config
 
 - **Claude Code:** Copies the active login from the macOS Keychain (`Claude Code-credentials`) or `~/.claude/.credentials.json`, plus selected preferences such as model, theme, and permissions. The forwarded credentials are readable inside the guest.
 - **OpenCode:** Copies saved provider credentials and accounts from `~/.local/share/opencode/opencode.db` into the guest's isolated database (without copying host session history), plus selected preferences and model choices from `~/.config/opencode/opencode.json(c)`, `~/.config/opencode/cli.json`, and `~/.local/state/opencode/model.json`. The forwarded credentials are readable inside the guest.
-- **One-Time macOS Keychain Prompt (Claude):** On first launch, macOS may ask whether `/usr/bin/security` can read `Claude Code-credentials`. Click **Always Allow** so future launches start without prompting.
-- **Host Isolation:** Host MCP servers, hooks, skills, and plugins are not mirrored because they reference host paths and binaries outside the VM.
-- **`claude.ai` Connectors:** Restricted sessions disable these connectors. Unrestricted networking leaves the choice to the agent's settings.
+- **Codex CLI:** Copies the active login from the macOS Keychain (`Codex Auth`) or `~/.codex/auth.json`, plus selected preferences from `~/.codex/config.toml` while excluding host-specific model provider commands, MCP servers, hooks, plugins, and paths. Restricted sessions disable Codex apps/connectors by default. The forwarded credentials are readable inside the guest.
+- **One-Time macOS Keychain Prompt (Claude & Codex):** On first launch, macOS may ask whether `/usr/bin/security` can read `Claude Code-credentials` or `Codex Auth`. Click **Always Allow** so future launches start without prompting.
+- **Host Isolation:** Host MCP servers, hooks, skills, custom provider harnesses, and plugins are not mirrored because they reference host paths and binaries outside the VM.
+- **Connectors & Apps:** Restricted sessions disable Claude.ai connectors and Codex apps. Unrestricted networking leaves the choice to the agent's settings.
 
 ## CLI Reference
 
@@ -109,7 +111,8 @@ AgentBox persists selected guest settings and history per agent under `~/.config
 Usage:
   agentbox --claude [agent-args...]
   agentbox --opencode [agent-args...]
-  agentbox run [-q] [--claude | --opencode | --agent=<id>] [--profile NAME] [--dir PATH] [-- <args...>]
+  agentbox --codex [agent-args...]
+  agentbox run [-q] [--claude | --opencode | --codex | --agent=<id>] [--profile NAME] [--dir PATH] [-- <args...>]
   agentbox run [-q] [-i] [--profile NAME] [--dir PATH] -- <command> [args...]
   agentbox shell [-q] [--profile NAME] [--dir PATH]
   agentbox config --help
@@ -120,7 +123,8 @@ Usage:
 | :--- | :--- | :--- |
 | `--claude` | — | Launch Claude Code inside the sandbox. |
 | `--opencode` | — | Launch OpenCode inside the sandbox. |
-| `--agent <id>` | — | Launch a registered coding agent (`claude`, `opencode`). |
+| `--codex` | — | Launch Codex CLI inside the sandbox. |
+| `--agent <id>` | — | Launch a registered coding agent (`claude`, `opencode`, `codex`). |
 | `--profile NAME` | Global `default_profile` | Select the sandbox baseline. Replaces the former `--network`, `--git`, `--cpus`, and `--memory` launch flags. Edit profile `network`, `git`, `cpus`, or `memory_mb` instead. |
 | `--dir <path>` | `.` | Host project directory mounted at `/workspace`. |
 | `-i`, `--interactive` | `false` (`true` for agents/`shell`) | Allocate a guest PTY and forward terminal resize events. |
