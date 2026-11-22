@@ -157,13 +157,12 @@ func TestForwardHostCredentialsFailuresAreWarnings(t *testing.T) {
 }
 
 func TestAgentWithoutHostCredentialsNeverReads(t *testing.T) {
-	reg, err := LoadDefaultRegistry()
-	if err != nil {
-		t.Fatal(err)
-	}
-	prof, err := reg.Get("opencode")
-	if err != nil {
-		t.Fatal(err)
+	prof := AgentProfile{
+		ID:     "no-creds",
+		Binary: "no-creds",
+		ConfigDirs: []ConfigMapping{
+			{HostPath: "cfg", GuestPath: "~/.config/no-creds"},
+		},
 	}
 	calls := stubHostCredentials(t, []byte(`{}`), nil)
 	home := t.TempDir()
@@ -172,7 +171,211 @@ func TestAgentWithoutHostCredentialsNeverReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	if *calls != 0 {
-		t.Fatalf("opencode must not read host credentials, got %d calls", *calls)
+		t.Fatalf("agent without host_credentials must not read host credentials, got %d calls", *calls)
+	}
+}
+
+func TestOpenCodeSQLiteCredentialsAndJSONCSync(t *testing.T) {
+	reg, err := LoadDefaultRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, err := reg.Get("opencode")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	configRoot := t.TempDir()
+	hostHome := t.TempDir()
+	lookup := func(k string) (string, bool) {
+		if k == "HOME" {
+			return hostHome, true
+		}
+		return "", false
+	}
+
+	// 1. When host DB does not exist, expect a missing-login warning and default update=disable in opencode.json.
+	prep, err := prof.Prepare(configRoot, nil, lookup, PrepareOptions{})
+	if err != nil {
+		t.Fatalf("Prepare (no host db): %v", err)
+	}
+	if len(prep.Warnings) != 1 || !strings.Contains(prep.Warnings[0], "host login not found") {
+		t.Fatalf("expected missing host login warning, got %v", prep.Warnings)
+	}
+	guestConfigFile := filepath.Join(configRoot, "agents", "opencode", "config", "opencode.json")
+	cfgObj := readJSON(t, guestConfigFile)
+	if cfgObj["update"] != "disable" {
+		t.Fatalf("expected default update=disable in guest opencode.json, got %v", cfgObj)
+	}
+
+	// 2. Create a host SQLite database with schema, migrations, credentials, and a host session (which must NOT be copied).
+	hostDB := filepath.Join(hostHome, ".local", "share", "opencode", "opencode.db")
+	if err := os.MkdirAll(filepath.Dir(hostDB), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	initSQL := `
+CREATE TABLE migration (id TEXT PRIMARY KEY, time_completed INTEGER NOT NULL);
+INSERT INTO migration (id, time_completed) VALUES ('20260611035744_credential', 100);
+CREATE TABLE credential (
+	id TEXT PRIMARY KEY,
+	integration_id TEXT,
+	label TEXT NOT NULL,
+	value TEXT NOT NULL,
+	connector_id TEXT,
+	method_id TEXT,
+	active INTEGER,
+	time_created INTEGER NOT NULL,
+	time_updated INTEGER NOT NULL
+);
+CREATE TABLE account (
+	id TEXT PRIMARY KEY,
+	email TEXT NOT NULL,
+	url TEXT NOT NULL,
+	access_token TEXT NOT NULL,
+	refresh_token TEXT NOT NULL,
+	token_expiry INTEGER,
+	time_created INTEGER NOT NULL,
+	time_updated INTEGER NOT NULL
+);
+CREATE TABLE account_state (
+	id INTEGER PRIMARY KEY,
+	active_account_id TEXT,
+	active_org_id TEXT
+);
+CREATE TABLE control_account (
+	email TEXT NOT NULL,
+	url TEXT NOT NULL,
+	access_token TEXT NOT NULL,
+	refresh_token TEXT NOT NULL,
+	token_expiry INTEGER,
+	active INTEGER NOT NULL,
+	time_created INTEGER NOT NULL,
+	time_updated INTEGER NOT NULL,
+	PRIMARY KEY(email, url)
+);
+CREATE TABLE session_v2 (
+	id TEXT PRIMARY KEY,
+	title TEXT
+);
+INSERT INTO session_v2 (id, title) VALUES ('ses_host_secret', 'Host private session');
+INSERT INTO credential (id, integration_id, label, value, active, time_created, time_updated)
+VALUES ('cred_1', 'opencode-go', 'API key', '{"type":"key","key":"sk-test-1"}', 1, 10, 10);
+`
+	if _, err := runSQLite(hostDB, false, initSQL); err != nil {
+		t.Fatalf("init host sqlite db: %v", err)
+	}
+
+	// Write JSONC opencode.jsonc with comments, trailing commas, and excluded host-coupled keys.
+	hostOpenCodeJSONC := filepath.Join(hostHome, ".config", "opencode", "opencode.jsonc")
+	if err := os.MkdirAll(filepath.Dir(hostOpenCodeJSONC), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	jsoncContent := `{
+  // Comment with // inside and "quotes"
+  "$schema": "https://opencode.ai/config.json",
+  "model": "opencode-go/gemini-4-argon",
+  "default_agent": "build",
+  /* Block comment
+     spanning lines */
+  "mcp": {
+    "servers": { "local-tool": { "type": "local", "command": ["/Users/dev/bin/mcp"] } },
+  },
+  "plugins": ["host-plugin",],
+  "skills": ["~/host-skills"],
+  "shell": "/bin/zsh",
+}`
+	if err := os.WriteFile(hostOpenCodeJSONC, []byte(jsoncContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Write cli.json and model.json on the host.
+	writeJSON(t, filepath.Join(hostHome, ".config", "opencode", "cli.json"), map[string]any{
+		"theme":     map[string]any{"name": "tokyonight", "mode": "dark"},
+		"plugins":   []any{"host-tui-plugin"},
+		"attention": map[string]any{"sounds": map[string]any{"done": "/Users/dev/done.wav"}},
+	})
+	writeJSON(t, filepath.Join(hostHome, ".local", "state", "opencode", "model.json"), map[string]any{
+		"recent":   []any{map[string]any{"providerID": "opencode-go", "modelID": "gemini-4-argon"}},
+		"favorite": []any{},
+		"variant":  map[string]any{"opencode-go/gemini-4-argon": "high"},
+	})
+
+	// 3. Prepare OpenCode and verify credentials + preferences are mirrored cleanly.
+	prep, err = prof.Prepare(configRoot, nil, lookup, PrepareOptions{})
+	if err != nil {
+		t.Fatalf("Prepare (with host db): %v", err)
+	}
+	if len(prep.Warnings) != 0 {
+		t.Fatalf("unexpected warnings: %v", prep.Warnings)
+	}
+
+	guestDB := filepath.Join(configRoot, "agents", "opencode", "share", "opencode.db")
+	credOut, err := runSQLite(guestDB, true, "SELECT id, integration_id, label FROM credential;")
+	if err != nil {
+		t.Fatalf("query guest credential table: %v", err)
+	}
+	if strings.TrimSpace(credOut) != "cred_1|opencode-go|API key" {
+		t.Fatalf("unexpected guest credential rows: %q", credOut)
+	}
+	migOut, err := runSQLite(guestDB, true, "SELECT id FROM migration;")
+	if err != nil {
+		t.Fatalf("query guest migration table: %v", err)
+	}
+	if strings.TrimSpace(migOut) != "20260611035744_credential" {
+		t.Fatalf("expected migration table mirrored on first init, got %q", migOut)
+	}
+	sesOut, err := runSQLite(guestDB, true, "SELECT count(*) FROM session_v2;")
+	if err != nil {
+		t.Fatalf("query guest session_v2 table: %v", err)
+	}
+	if strings.TrimSpace(sesOut) != "0" {
+		t.Fatalf("host session rows leaked into guest DB: count=%s", strings.TrimSpace(sesOut))
+	}
+
+	// Verify opencode.json mirrored allowed fields from opencode.jsonc and excluded host-specific fields.
+	cfgObj = readJSON(t, guestConfigFile)
+	if cfgObj["model"] != "opencode-go/gemini-4-argon" || cfgObj["default_agent"] != "build" || cfgObj["update"] != "disable" {
+		t.Fatalf("opencode.json preferences not mirrored: %v", cfgObj)
+	}
+	for _, excluded := range []string{"mcp", "plugins", "skills", "shell"} {
+		if _, ok := cfgObj[excluded]; ok {
+			t.Fatalf("excluded key %q leaked into guest opencode.json", excluded)
+		}
+	}
+
+	// Verify cli.json and model.json.
+	cliObj := readJSON(t, filepath.Join(configRoot, "agents", "opencode", "config", "cli.json"))
+	if cliObj["theme"] == nil {
+		t.Fatalf("expected theme in guest cli.json, got %v", cliObj)
+	}
+	for _, excluded := range []string{"plugins", "attention"} {
+		if _, ok := cliObj[excluded]; ok {
+			t.Fatalf("excluded key %q leaked into guest cli.json", excluded)
+		}
+	}
+	modelObj := readJSON(t, filepath.Join(configRoot, "agents", "opencode", "state", "model.json"))
+	if modelObj["variant"] == nil || modelObj["recent"] == nil {
+		t.Fatalf("expected variant and recent in guest model.json, got %v", modelObj)
+	}
+
+	// 4. Subsequent launch: add a guest session and a new host credential; verify guest session is preserved and new credential arrives.
+	if _, err := runSQLite(guestDB, false, "INSERT INTO session_v2 (id, title) VALUES ('ses_guest_1', 'Guest session');"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runSQLite(hostDB, false, "INSERT INTO credential (id, integration_id, label, value, active, time_created, time_updated) VALUES ('cred_2', 'openai', 'OpenAI', '{\"type\":\"oauth\"}', 1, 20, 20);"); err != nil {
+		t.Fatal(err)
+	}
+	prep, err = prof.Prepare(configRoot, nil, lookup, PrepareOptions{})
+	if err != nil || len(prep.Warnings) != 0 {
+		t.Fatalf("second Prepare: err=%v, warnings=%v", err, prep.Warnings)
+	}
+	credCount, err := runSQLite(guestDB, true, "SELECT count(*) FROM credential;")
+	if err != nil || strings.TrimSpace(credCount) != "2" {
+		t.Fatalf("expected 2 credentials after second sync, got %q (%v)", credCount, err)
+	}
+	guestSes, err := runSQLite(guestDB, true, "SELECT id FROM session_v2;")
+	if err != nil || strings.TrimSpace(guestSes) != "ses_guest_1" {
+		t.Fatalf("expected guest session preserved without host sessions, got %q (%v)", guestSes, err)
 	}
 }
 
@@ -291,6 +494,12 @@ func TestRegistryRejectsExcludedOverride(t *testing.T) {
 		"exclude_keys":["k"],"restricted_network_overrides":{"k":true}}]}]}`))
 	if err == nil {
 		t.Fatal("expected registry validation error")
+	}
+
+	_, err = ParseRegistry([]byte(`{"agents":[{"id":"x","binary":"x","host_credentials":{
+		"host_file":"~/a.db","guest_file":"~/a.db","sqlite_tables":["bad;drop"]}}]}`))
+	if err == nil {
+		t.Fatal("expected registry validation error for invalid sqlite table name")
 	}
 }
 

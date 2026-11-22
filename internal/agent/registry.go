@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/dl4sec/agentbox/internal/config"
+	"regexp"
 	"sort"
 )
+
+var sqliteIdentRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
 //go:embed registry.json
 var embeddedRegistryJSON []byte
@@ -39,6 +42,13 @@ func ParseRegistry(data []byte) (*Registry, error) {
 		for _, ds := range [][]string{a.AllowedDomains, a.ConnectorDomains} {
 			if err := config.ValidateDomains(ds); err != nil {
 				return nil, fmt.Errorf("agent %s: %w", a.ID, err)
+			}
+		}
+		if a.HostCredentials != nil {
+			for _, tbl := range a.HostCredentials.SQLiteTables {
+				if !sqliteIdentRe.MatchString(tbl) {
+					return nil, fmt.Errorf("invalid agent profile %q: invalid sqlite table name %q", a.ID, tbl)
+				}
 			}
 		}
 		for _, rule := range a.HostSync {

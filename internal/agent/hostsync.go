@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/dl4sec/agentbox/internal/driver"
@@ -20,6 +22,11 @@ var errHostCredentialsNotFound = errors.New("host credentials not found")
 // variable so tests can stub it and never touch the real Keychain or home dir.
 // The platform implementation lives in hostcreds_darwin.go / hostcreds_other.go.
 var readHostCredentials = readHostCredentialsPlatform
+
+// syncHostSQLiteCredentials mirrors the credential tables listed in spec from
+// the host SQLite database into the guest SQLite database. It is a variable so
+// tests can stub it when needed.
+var syncHostSQLiteCredentials = syncHostSQLiteCredentialsDefault
 
 // resolveHostHome returns the host user's home, preferring $HOME from lookupEnv
 // so tests can redirect it.
@@ -68,11 +75,22 @@ func guestToHostPath(guestFile string, mounts []driver.MountSpec, historyHostFil
 }
 
 // forwardHostCredentials copies the host login into the guest-backing credential
-// file. Failures are returned as warnings: the guest can still /login manually.
+// file or SQLite database. Failures are returned as warnings: the guest can
+// still authenticate manually inside the session.
 func forwardHostCredentials(spec HostCredentials, hostHome string, resolve func(string) (string, error)) []string {
 	target, err := resolve(spec.GuestFile)
 	if err != nil {
 		return []string{fmt.Sprintf("cannot forward host credentials: %v", err)}
+	}
+	if len(spec.SQLiteTables) > 0 {
+		err := syncHostSQLiteCredentials(spec, hostHome, target)
+		if errors.Is(err, errHostCredentialsNotFound) {
+			return []string{"host login not found; run /login inside the guest"}
+		}
+		if err != nil {
+			return []string{fmt.Sprintf("cannot read host credentials (%v); run /login inside the guest", err)}
+		}
+		return nil
 	}
 	blob, err := readHostCredentials(spec, hostHome)
 	if errors.Is(err, errHostCredentialsNotFound) {
@@ -90,6 +108,118 @@ func forwardHostCredentials(spec HostCredentials, hostHome string, resolve func(
 		return []string{fmt.Sprintf("cannot write guest credentials: %v", err)}
 	}
 	return nil
+}
+
+// syncHostSQLiteCredentialsDefault mirrors spec.SQLiteTables from the host
+// SQLite database into target. If target does not exist yet, it initializes the
+// schema and migration state from the host database so the guest agent can open
+// and migrate the database without treating it as an uninitialized partial file.
+func syncHostSQLiteCredentialsDefault(spec HostCredentials, hostHome, target string) error {
+	if spec.HostFile == "" {
+		return errHostCredentialsNotFound
+	}
+	hostDB := expandHostPath(spec.HostFile, hostHome)
+	if _, err := os.Stat(hostDB); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errHostCredentialsNotFound
+		}
+		return err
+	}
+
+	var existingTables []string
+	totalRows := 0
+	for _, tbl := range spec.SQLiteTables {
+		if !sqliteIdentRe.MatchString(tbl) {
+			return fmt.Errorf("invalid sqlite table %q", tbl)
+		}
+		out, err := runSQLite(hostDB, true, fmt.Sprintf("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='%s';", tbl))
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(out) != "1" {
+			continue
+		}
+		existingTables = append(existingTables, tbl)
+		cntOut, err := runSQLite(hostDB, true, fmt.Sprintf("SELECT count(*) FROM \"%s\";", tbl))
+		if err != nil {
+			return err
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(cntOut))
+		if err != nil {
+			return fmt.Errorf("count rows in %s: %w", tbl, err)
+		}
+		totalRows += n
+	}
+	if totalRows == 0 {
+		return errHostCredentialsNotFound
+	}
+
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return err
+	}
+
+	guestExists := true
+	if info, err := os.Stat(target); errors.Is(err, os.ErrNotExist) || (err == nil && info.Size() == 0) {
+		guestExists = false
+	} else if err != nil {
+		return err
+	}
+
+	if !guestExists {
+		schema, err := runSQLite(hostDB, true, ".schema")
+		if err != nil {
+			return fmt.Errorf("read host db schema: %w", err)
+		}
+		if _, err := runSQLite(target, false, schema); err != nil {
+			_ = os.Remove(target)
+			return fmt.Errorf("init guest db schema: %w", err)
+		}
+		_ = os.Chmod(target, 0o600)
+	}
+
+	escapedHostURI := "file:" + strings.ReplaceAll(hostDB, "'", "''") + "?mode=ro"
+	var sql strings.Builder
+	fmt.Fprintf(&sql, "ATTACH DATABASE '%s' AS host_db;\n", escapedHostURI)
+	sql.WriteString("BEGIN;\n")
+	if !guestExists {
+		migOut, err := runSQLite(hostDB, true, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='migration';")
+		if err == nil && strings.TrimSpace(migOut) == "1" {
+			sql.WriteString("INSERT OR REPLACE INTO main.\"migration\" SELECT * FROM host_db.\"migration\";\n")
+		}
+	}
+	for _, tbl := range existingTables {
+		// Ensure the table exists in an older guest DB if the host added it in a newer migration.
+		fmt.Fprintf(&sql, "CREATE TABLE IF NOT EXISTS main.\"%s\" AS SELECT * FROM host_db.\"%s\" WHERE 0;\n", tbl, tbl)
+		fmt.Fprintf(&sql, "INSERT OR REPLACE INTO main.\"%s\" SELECT * FROM host_db.\"%s\";\n", tbl, tbl)
+	}
+	sql.WriteString("COMMIT;\n")
+
+	if _, err := runSQLite(target, false, sql.String()); err != nil {
+		return fmt.Errorf("sync guest db credentials: %w", err)
+	}
+	_ = os.Chmod(target, 0o600)
+	return nil
+}
+
+func runSQLite(dbPath string, readonly bool, script string) (string, error) {
+	args := []string{"-cmd", ".timeout 5000"}
+	if readonly {
+		args = append(args, "-readonly")
+	}
+	args = append(args, dbPath)
+	cmd := exec.Command("sqlite3", args...)
+	cmd.Stdin = strings.NewReader(script)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg != "" {
+			return "", fmt.Errorf("sqlite3: %s", msg)
+		}
+		return "", err
+	}
+	return stdout.String(), nil
 }
 
 // syncHostState mirrors the rule's allowlisted keys from the host JSON file into
@@ -117,7 +247,7 @@ func syncHostState(rule HostSyncRule, hostHome string, resolve func(string) (str
 		fillDefaults(guest, defaults)
 	}
 
-	hostFile := expandHostPath(rule.HostFile, hostHome)
+	hostFile := resolveHostSyncFile(rule.HostFile, hostHome)
 	copied := map[string]bool{}
 	host, err := readJSONObject(hostFile)
 	switch {
@@ -180,8 +310,30 @@ func selectSyncKeys(rule HostSyncRule, host map[string]any) []string {
 	return keys
 }
 
-// readJSONObject decodes a JSON object file. A missing or empty file yields an
-// empty object. Numbers are kept as json.Number to avoid float rounding.
+// resolveHostSyncFile expands a host file path and falls back between .jsonc
+// and .json when the primary path does not exist on the host.
+func resolveHostSyncFile(rawPath, hostHome string) string {
+	primary := expandHostPath(rawPath, hostHome)
+	if _, err := os.Stat(primary); err == nil {
+		return primary
+	}
+	var alt string
+	switch {
+	case strings.HasSuffix(primary, ".jsonc"):
+		alt = strings.TrimSuffix(primary, ".jsonc") + ".json"
+	case strings.HasSuffix(primary, ".json"):
+		alt = primary + "c"
+	}
+	if alt != "" {
+		if _, err := os.Stat(alt); err == nil {
+			return alt
+		}
+	}
+	return primary
+}
+
+// readJSONObject decodes a JSON or JSONC object file. A missing or empty file
+// yields an empty object. Numbers are kept as json.Number to avoid float rounding.
 func readJSONObject(p string) (map[string]any, error) {
 	data, err := os.ReadFile(p)
 	if errors.Is(err, os.ErrNotExist) {
@@ -190,16 +342,95 @@ func readJSONObject(p string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(bytes.TrimSpace(data)) == 0 {
+	cleaned := bytes.TrimSpace(stripJSONC(data))
+	if len(cleaned) == 0 {
 		return map[string]any{}, nil
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := json.NewDecoder(bytes.NewReader(cleaned))
 	dec.UseNumber()
 	obj := map[string]any{}
 	if err := dec.Decode(&obj); err != nil {
 		return nil, fmt.Errorf("parse JSON: %w", err)
 	}
 	return obj, nil
+}
+
+// stripJSONC removes // line comments, /* */ block comments, and trailing commas
+// outside JSON string literals so standard encoding/json can parse JSONC files.
+func stripJSONC(in []byte) []byte {
+	noComments := make([]byte, 0, len(in))
+	inString := false
+	for i := 0; i < len(in); i++ {
+		c := in[i]
+		if inString {
+			noComments = append(noComments, c)
+			if c == '\\' && i+1 < len(in) {
+				i++
+				noComments = append(noComments, in[i])
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+			noComments = append(noComments, c)
+			continue
+		}
+		if c == '/' && i+1 < len(in) {
+			if in[i+1] == '/' {
+				i += 2
+				for i < len(in) && in[i] != '\n' {
+					i++
+				}
+				if i < len(in) {
+					noComments = append(noComments, '\n')
+				}
+				continue
+			}
+			if in[i+1] == '*' {
+				i += 2
+				for i+1 < len(in) && !(in[i] == '*' && in[i+1] == '/') {
+					i++
+				}
+				i++ // advance past '/'
+				continue
+			}
+		}
+		noComments = append(noComments, c)
+	}
+
+	out := make([]byte, 0, len(noComments))
+	inString = false
+	for i := 0; i < len(noComments); i++ {
+		c := noComments[i]
+		if inString {
+			out = append(out, c)
+			if c == '\\' && i+1 < len(noComments) {
+				i++
+				out = append(out, noComments[i])
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+			out = append(out, c)
+			continue
+		}
+		if c == ',' {
+			j := i + 1
+			for j < len(noComments) && (noComments[j] == ' ' || noComments[j] == '\t' || noComments[j] == '\r' || noComments[j] == '\n') {
+				j++
+			}
+			if j < len(noComments) && (noComments[j] == '}' || noComments[j] == ']') {
+				continue
+			}
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // writeJSONObject writes obj as indented JSON, skipping the write when unchanged.
