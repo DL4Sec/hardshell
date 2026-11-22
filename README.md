@@ -2,10 +2,10 @@
 
 Hardware-isolated micro-VM sandbox for autonomous coding agents.
 
-Autonomous coding agents run shell commands, install dependencies, and read untrusted content—exposing your machine to prompt injection and supply-chain attacks. **AgentBox** wraps your agent session in a lightweight Alpine Linux micro-VM (`<500ms` boot via macOS `Virtualization.framework`):
+**AgentBox** runs your coding agent in a lightweight Alpine Linux micro-VM on macOS. Sub-500 ms VM startup has been observed in local testing; agent startup time varies.
 
-- **Scoped Workspace:** Only your project folder is mounted at `/workspace`. Your host `~/.ssh`, `~/.aws`, Keychain, and neighboring projects stay completely unreachable.
-- **Same Agent Experience:** Interactive terminal UI, window resizing, and your host login, model, and theme preferences work out of the box.
+- **Scoped workspace:** Your selected project is mounted at `/workspace`. Edits persist on the host. AgentBox shares the agent's isolated state rather than your home directory.
+- **Interactive agents:** Run Claude Code or OpenCode with terminal rendering and window resizing.
 - **Network & Git Guardrails:** The default `agent-only` profile filters proxied traffic to shared developer endpoints and the selected agent’s providers. Git metadata is read-only.
 
 ## Features
@@ -13,10 +13,9 @@ Autonomous coding agents run shell commands, install dependencies, and read untr
 - [x] Micro-VM Lifecycle
 - [x] Interactive Console
 - [x] Declarative Agent Registry
-- [x] Host Session Mirroring
 - [x] Network Hardening
 - [x] Git Hardening
-- [x] Symlink Escape Protection
+- [x] Post-Session Symlink Escape Detection
 - [x] Global Configuration & Profiles
 - [ ] Zero-Build Image Manager & Self-Updater
 - [ ] Workspace Management
@@ -87,9 +86,9 @@ Settings take effect on the next launch. Removing an allow withdraws that grant;
 
 | Mode | Behavior |
 | :--- | :--- |
-| `agent-only` *(default)* | Outbound traffic is restricted to LLM APIs and package registries (`npm`, `PyPI`, `Go`, `GitHub`, `Alpine`). All other domains—and `claude.ai` remote connectors—are blocked. |
+| `agent-only` *(default)* | Filters proxy-aware HTTP(S) clients using shared and agent-specific domain rules. Claude.ai connectors are disabled in restricted Claude sessions. |
 | `offline` | Detaches the VM network card completely for zero-egress runs. |
-| `unrestricted` | Full outbound internet access (including `claude.ai` remote connectors). |
+| `unrestricted` | No AgentBox filtering proxy. Claude.ai connector availability follows the agent's settings. |
 
 ### Git policies (profile `git`)
 
@@ -102,9 +101,9 @@ Neither Git mode forwards host Git tokens or shares your SSH directory or agent 
 
 ### Host Login & Preferences
 
-AgentBox keeps an isolated home directory for each agent under `~/.config/agentbox/agents/<id>` and mirrors your host login and preferences before every boot:
+AgentBox persists selected guest settings and history per agent under `~/.config/agentbox/agents/<id>`. Claude also supports host login and preference mirroring:
 
-- **Claude Code:** Forwards your login from the macOS Keychain (`Claude Code-credentials`) or `~/.claude/.credentials.json`, plus your model, effort level, theme, output style, and permissions. (OpenCode session mirroring is planned).
+- **Claude Code:** Copies the active login from the macOS Keychain (`Claude Code-credentials`) or `~/.claude/.credentials.json`, plus selected preferences such as model, theme, and permissions. The forwarded credentials are readable inside the guest.
 - **One-Time macOS Keychain Prompt:** On first launch, macOS may ask whether `/usr/bin/security` can read `Claude Code-credentials`. Click **Always Allow** so future launches start without prompting.
 - **Host Isolation:** Host MCP servers, hooks, and plugins are not mirrored because they reference host paths and binaries outside the VM.
 - **`claude.ai` Connectors:** Restricted sessions disable these connectors. Unrestricted networking leaves the choice to the agent's settings.
