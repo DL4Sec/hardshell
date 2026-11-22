@@ -152,6 +152,78 @@
           ]
         }
       ]
+    },
+    {
+      "id": "codex",
+      "name": "Codex CLI",
+      "binary": "codex",
+      "allowed_domains": ["openai.com", "chatgpt.com"],
+      "connector_domains": [],
+      "default_args": [],
+      "config_dirs": [
+        {
+          "host_path": "codex",
+          "guest_path": "~/.codex"
+        }
+      ],
+      "env_vars": [
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY"
+      ],
+      "default_env": {},
+      "history_files": [],
+      "global_rule_rel": "AGENTS.md",
+      "host_credentials": {
+        "keychain_service": "Codex Auth",
+        "host_file": "~/.codex/auth.json",
+        "guest_file": "~/.codex/auth.json"
+      },
+      "host_sync": [
+        {
+          "host_file": "~/.codex/config.toml",
+          "guest_file": "~/.codex/config.toml",
+          "keys": [
+            "*"
+          ],
+          "exclude_keys": [
+            "model_provider",
+            "model_providers",
+            "mcp_servers",
+            "hooks",
+            "plugins",
+            "marketplaces",
+            "skills",
+            "projects",
+            "profiles",
+            "notify",
+            "log_dir",
+            "sqlite_home",
+            "model_instructions_file",
+            "experimental_compact_prompt_file",
+            "cli_auth_credentials_store",
+            "mcp_oauth_credentials_store"
+          ],
+          "defaults": {
+            "check_for_update_on_startup": false,
+            "cli_auth_credentials_store": "file",
+            "features": {
+              "daemon_auto_start": false
+            },
+            "projects": {
+              "/workspace": {
+                "trust_level": "trusted"
+              }
+            }
+          },
+          "restricted_network_overrides": {
+            "apps": {
+              "_default": {
+                "enabled": false
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

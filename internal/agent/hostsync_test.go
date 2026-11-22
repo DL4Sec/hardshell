@@ -379,6 +379,115 @@ VALUES ('cred_1', 'opencode-go', 'API key', '{"type":"key","key":"sk-test-1"}', 
 	}
 }
 
+func TestCodexCredentialsAndTOMLSync(t *testing.T) {
+	reg, err := LoadDefaultRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, err := reg.Get("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	configRoot := t.TempDir()
+	hostHome := t.TempDir()
+	lookup := func(k string) (string, bool) {
+		if k == "HOME" {
+			return hostHome, true
+		}
+		return "", false
+	}
+
+	creds := []byte(`{"OPENAI_API_KEY":null,"tokens":{"access_token":"at","refresh_token":"rt"}}`)
+	calls := stubHostCredentials(t, creds, nil)
+
+	hostConfigTOML := filepath.Join(hostHome, ".codex", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(hostConfigTOML), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tomlContent := `model = "gpt-5-codex"
+model_reasoning_effort = "high"
+model_provider = "opencode-console"
+cli_auth_credentials_store = "keyring"
+
+[model_providers.opencode-console]
+name = "OpenCode Console"
+base_url = "https://opencode.ai/inference/openai/v1"
+auth = { command = "/Users/dev/.local/share/opencode-console/cli/opencode-console", args = ["token"] }
+
+[mcp_servers.local_tool]
+command = "/Users/dev/bin/mcp"
+
+[hooks.state."/Users/dev/.codex/hooks.json:pre_tool_use:0:0"]
+trusted_hash = "sha256:abc"
+
+[projects."/Users/dev/project"]
+trust_level = "trusted"
+
+[tui]
+theme = "catppuccin"
+`
+	if err := os.WriteFile(hostConfigTOML, []byte(tomlContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Restricted network session: disables apps._default.enabled, forces cli_auth_credentials_store="file",
+	// trusts /workspace, and excludes host-coupled keys (model_provider, model_providers, mcp_servers, hooks, projects).
+	prep, err := prof.Prepare(configRoot, nil, lookup, PrepareOptions{RestrictedNetwork: true})
+	if err != nil {
+		t.Fatalf("Prepare(codex): %v", err)
+	}
+	if *calls != 1 || len(prep.Warnings) != 0 {
+		t.Fatalf("calls=%d, warnings=%v", *calls, prep.Warnings)
+	}
+
+	guestCodexDir := filepath.Join(configRoot, "agents", "codex", "codex")
+	gotAuth, err := os.ReadFile(filepath.Join(guestCodexDir, "auth.json"))
+	if err != nil || strings.TrimSpace(string(gotAuth)) != string(creds) {
+		t.Fatalf("auth.json mismatch: %q (%v)", gotAuth, err)
+	}
+
+	guestTOMLPath := filepath.Join(guestCodexDir, "config.toml")
+	guestCfg := readJSON(t, guestTOMLPath)
+	if guestCfg["model"] != "gpt-5-codex" || guestCfg["model_reasoning_effort"] != "high" {
+		t.Fatalf("expected model and model_reasoning_effort mirrored, got %v", guestCfg)
+	}
+	if guestCfg["cli_auth_credentials_store"] != "file" || guestCfg["check_for_update_on_startup"] != false {
+		t.Fatalf("expected defaults cli_auth_credentials_store=file and check_for_update_on_startup=false, got %v", guestCfg)
+	}
+	features, _ := guestCfg["features"].(map[string]any)
+	if features["daemon_auto_start"] != false {
+		t.Fatalf("expected guest features.daemon_auto_start=false (guest ships bare codex binary without the complete package the background daemon requires), got %v", guestCfg["features"])
+	}
+	for _, excluded := range []string{"model_provider", "model_providers", "mcp_servers", "hooks"} {
+		if _, ok := guestCfg[excluded]; ok {
+			t.Fatalf("excluded key %q leaked into guest config.toml: %v", excluded, guestCfg)
+		}
+	}
+	projects, _ := guestCfg["projects"].(map[string]any)
+	if _, leaked := projects["/Users/dev/project"]; leaked {
+		t.Fatalf("host project path leaked into guest config.toml: %v", projects)
+	}
+	ws, _ := projects["/workspace"].(map[string]any)
+	if ws["trust_level"] != "trusted" {
+		t.Fatalf("expected /workspace trust_level=trusted, got %v", projects)
+	}
+	apps, _ := guestCfg["apps"].(map[string]any)
+	appsDef, _ := apps["_default"].(map[string]any)
+	if appsDef["enabled"] != false {
+		t.Fatalf("expected restricted network to disable apps._default.enabled, got %v", guestCfg["apps"])
+	}
+
+	// 2. Unrestricted network session removes the restricted apps override when host did not set it.
+	if _, err := prof.Prepare(configRoot, nil, lookup, PrepareOptions{RestrictedNetwork: false}); err != nil {
+		t.Fatalf("Prepare(codex unrestricted): %v", err)
+	}
+	guestCfg = readJSON(t, guestTOMLPath)
+	if _, ok := guestCfg["apps"]; ok {
+		t.Fatalf("expected restricted apps override removed in unrestricted session, got %v", guestCfg["apps"])
+	}
+}
+
 func TestHostSyncMirrorsAllowlistedKeys(t *testing.T) {
 	f := newClaudeFixture(t)
 	stubHostCredentials(t, nil, errHostCredentialsNotFound)

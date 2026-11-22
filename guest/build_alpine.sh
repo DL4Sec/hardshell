@@ -249,6 +249,32 @@ else
 	echo "[build_alpine] Skipping 'opencode' provisioning (not installed on host)"
 fi
 
+if should_install_agent "codex"; then
+	HOST_CODEX_VER="$(codex --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
+	echo "[build_alpine] Detected 'codex' on host (version: ${HOST_CODEX_VER:-unknown}); provisioning Linux musl binary..."
+	if [[ -z "${HOST_CODEX_VER}" ]]; then
+		HOST_CODEX_VER="$(curl -fsSL --max-time 15 "https://registry.npmjs.org/@openai/codex/latest" 2>/dev/null | python3 -c 'import json, sys; print(json.load(sys.stdin).get("version", ""))' || true)"
+	fi
+	CODEX_INFO="$(resolve_npm_tarball "${HOST_CODEX_VER:+"${HOST_CODEX_VER}-linux-${NPM_ARCH}"}" \
+		"@openai/codex-linux-${NPM_ARCH}" \
+		"@openai/codex")"
+	CODEX_RESOLVED="${CODEX_INFO%%|*}"
+	CODEX_TARBALL="${CODEX_INFO#*|}"
+	echo "[build_alpine] Downloading ${CODEX_RESOLVED}..."
+	mkdir -p "${WORK_DIR}/codex-pkg"
+	curl -fsSL "${CODEX_TARBALL}" | tar -xz -C "${WORK_DIR}/codex-pkg"
+	CODEX_VENDOR_BIN="${WORK_DIR}/codex-pkg/package/vendor/${ALPINE_ARCH}-unknown-linux-musl/bin"
+	for codex_bin in codex codex-code-mode-host; do
+		if [[ -f "${CODEX_VENDOR_BIN}/${codex_bin}" ]]; then
+			cp "${CODEX_VENDOR_BIN}/${codex_bin}" "${OUT_DIR}/toolchain/bin/${codex_bin}"
+			chmod 0755 "${OUT_DIR}/toolchain/bin/${codex_bin}"
+			cp "${OUT_DIR}/toolchain/bin/${codex_bin}" "${CACHE_DIR}/toolchain/bin/${codex_bin}"
+		fi
+	done
+else
+	echo "[build_alpine] Skipping 'codex' provisioning (not installed on host)"
+fi
+
 # 6. Compile static Go /init binary into rootfs
 echo "[build_alpine] Compiling static Linux /init (${GO_ARCH})..."
 (

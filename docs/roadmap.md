@@ -13,12 +13,13 @@
 
 **Goal:** Use a coding agent or shell in the VM from the host terminal.
 
-- [x] Launch Claude Code, OpenCode, or an interactive shell.
+- [x] Launch Claude Code, OpenCode, Codex CLI, or an interactive shell.
 - [x] Support terminal input, output, and window resizing.
 - [x] Provision supported agents based on the host installation and include essential command-line tools.
 - [x] Persist each agent's settings and history independently.
 - [x] Mirror the host Claude login and selected preferences.
 - [x] Mirror host login and preferences for OpenCode.
+- [x] Mirror host login and preferences for Codex CLI.
 
 ## Phase 3: Sandbox controls and feedback
 
@@ -83,10 +84,10 @@
 
 ## Backlog (Unscheduled)
 
-- [ ] Let users opt in to selected connectors, MCP servers, skills, custom subagents, commands, or plugins while keeping sandbox isolation and filtered networking.
+- [ ] Let users opt in to selected connectors, custom model provider harnesses, MCP servers, skills, custom subagents, commands, or plugins while keeping sandbox isolation and filtered networking.
 - [ ] Detect host or guest OAuth token refreshes and keep mirrored credentials synchronized across active sessions.
 - [ ] Evaluate stronger outbound restrictions for traffic beyond proxy-aware clients.
 - [ ] Address possible boot failures with oversized launch specifications. *Possible approach:* deliver the specification over a one-shot VM socket.
 - [ ] Let external IDEs and coding agents use the isolated VM as a remote workspace. *Possible approach:* SSH.
 - [ ] Provide guest development tools for installing dependencies, building projects, and running tests.
-- [ ] Support additional coding agents, such as Codex CLI, Gemini CLI, and Aider.
+- [ ] Support additional coding agents, such as Gemini CLI and Aider.

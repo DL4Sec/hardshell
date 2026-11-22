@@ -13,7 +13,7 @@ func TestLoadDefaultRegistryAndPrepare(t *testing.T) {
 	}
 
 	ids := reg.IDs()
-	if len(ids) != 2 || ids[0] != "claude" || ids[1] != "opencode" {
+	if len(ids) != 3 || ids[0] != "claude" || ids[1] != "codex" || ids[2] != "opencode" {
 		t.Fatalf("unexpected registered agent IDs: %v", ids)
 	}
 
