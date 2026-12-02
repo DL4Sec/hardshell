@@ -83,7 +83,7 @@ func maintenance(args []string) int {
 		if err != nil {
 			p.Fail()
 		} else {
-			p.Done()
+			p.Complete("Initialized AgentBox")
 		}
 	case "update":
 		if len(args) > 2 || len(args) == 2 && args[1] != "--check" {
@@ -103,12 +103,10 @@ func maintenance(args []string) int {
 		if err != nil {
 			p.Fail()
 		} else {
-			p.Done()
-			p.Finish()
 			if updated {
-				fmt.Printf("Updated agentbox from %s to %s\n", release.Version, tag)
+				p.Complete(fmt.Sprintf("Updated agentbox %s -> %s", release.Version, tag))
 			} else {
-				fmt.Printf("Installed %s, latest stable %s (up to date)\n", release.Version, tag)
+				p.Complete(fmt.Sprintf("AgentBox %s is up to date", release.Version))
 			}
 		}
 	case "refresh":
@@ -136,14 +134,10 @@ func maintenance(args []string) int {
 				}
 				if err != nil {
 					p.Fail()
+				} else if id != "" {
+					p.Complete(fmt.Sprintf("Refreshed %s %s", id, refreshedVer))
 				} else {
-					p.Done()
-					p.Finish()
-					if id != "" {
-						fmt.Printf("Guest images verified; refreshed %s %s\n", id, refreshedVer)
-					} else {
-						fmt.Println("Guest images verified")
-					}
+					p.Complete("Guest images verified")
 				}
 			}
 		}

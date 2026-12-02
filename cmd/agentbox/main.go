@@ -317,7 +317,7 @@ func launch(args []string, shell bool) int {
 		finishOnce.Do(func() {
 			select {
 			case <-execSeen:
-				p.Done()
+				p.Complete("Started " + launchName)
 			case <-time.After(200 * time.Millisecond):
 				p.Fail()
 			}

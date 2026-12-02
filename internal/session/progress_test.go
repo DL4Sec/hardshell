@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestProgressNonTTY(t *testing.T) {
@@ -33,7 +34,8 @@ func TestProgressTTY(t *testing.T) {
 	var buf bytes.Buffer
 	p := NewProgress(&buf, true, false)
 	p.Step("Checking guest image")
-	p.Done()
+	p.Step("Booting micro-VM")
+	p.Complete("Started claude")
 	p.Step("Launching claude")
 	p.Fail()
 	p.Finish()
@@ -41,6 +43,9 @@ func TestProgressTTY(t *testing.T) {
 	out := buf.String()
 	if !strings.Contains(out, "✓") || !strings.Contains(out, "✗") {
 		t.Fatalf("expected ✓ and ✗ marks in %q", out)
+	}
+	if !strings.Contains(out, "Started claude") {
+		t.Fatalf("expected final summary in %q", out)
 	}
 	if strings.Contains(strings.ReplaceAll(out, "\r\n", ""), "\n") {
 		t.Fatalf("TTY output must use \\r\\n line endings for raw mode: %q", out)
@@ -100,5 +105,38 @@ func TestProgressUpdateAndWithPaused(t *testing.T) {
 	}
 	if !strings.Contains(out, "\x1b[?25h[prompt]\x1b[?25l") {
 		t.Fatalf("expected cursor restore/hide around WithPaused in %q", out)
+	}
+}
+
+func TestProgressUpdateResetsTimerPerPhase(t *testing.T) {
+	var buf bytes.Buffer
+	p := NewProgress(&buf, true, false)
+	p.Step("Initializing AgentBox")
+	p.mu.Lock()
+	p.start = time.Now().Add(-2 * time.Second)
+	p.totalStart = p.start
+	p.mu.Unlock()
+
+	p.Update("Downloading claude 2.1.0")
+	p.mu.Lock()
+	afterNewPhase := time.Since(p.start)
+	p.start = time.Now().Add(-500 * time.Millisecond)
+	p.mu.Unlock()
+	if afterNewPhase > 100*time.Millisecond {
+		t.Fatalf("expected step timer reset on new phase, got %v", afterNewPhase)
+	}
+
+	p.Update("Downloading claude 2.1.0 (50% · 10.0/20.0 MB)")
+	p.mu.Lock()
+	duringSamePhase := time.Since(p.start)
+	p.mu.Unlock()
+	if duringSamePhase < 400*time.Millisecond {
+		t.Fatalf("expected step timer preserved within same phase, got %v", duringSamePhase)
+	}
+
+	p.Complete("Initialized AgentBox")
+	p.Finish()
+	if !strings.Contains(buf.String(), "2.") {
+		t.Fatalf("expected total time (~2s) in Complete output: %q", buf.String())
 	}
 }
