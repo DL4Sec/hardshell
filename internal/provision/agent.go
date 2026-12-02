@@ -306,5 +306,18 @@ func prepareVersion(root string, profile agent.AgentProfile, version string, sta
 		return "", err
 	}
 	keep = true
+	prunePackageDirs(parent, filepath.Base(dir))
 	return dir, nil
+}
+
+func prunePackageDirs(parent, keepPkg string) {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), "pkg-") && e.Name() != keepPkg {
+			_ = os.RemoveAll(filepath.Join(parent, e.Name()))
+		}
+	}
 }

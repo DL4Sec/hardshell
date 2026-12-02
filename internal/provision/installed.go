@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/dl4sec/agentbox/internal/agent"
@@ -107,8 +108,49 @@ func syncVersion(profile agent.AgentProfile, detected string, selected, install 
 		if err = saveVersion(root, target); err != nil {
 			return "", err
 		}
+		pruneAgentVersions(root, target, installed)
 	}
 	return dir, nil
+}
+
+func pruneAgentVersions(root string, keepVersions ...string) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	type verInfo struct {
+		name string
+		mod  time.Time
+	}
+	var versions []verInfo
+	for _, e := range entries {
+		if !e.IsDir() || versionPattern.FindString(e.Name()) != e.Name() {
+			continue
+		}
+		var mod time.Time
+		if info, err := os.Stat(filepath.Join(root, e.Name(), "current.json")); err == nil {
+			mod = info.ModTime()
+		}
+		versions = append(versions, verInfo{name: e.Name(), mod: mod})
+	}
+	slices.SortFunc(versions, func(a, b verInfo) int { return b.mod.Compare(a.mod) })
+	keep := map[string]bool{}
+	for _, k := range keepVersions {
+		if k != "" {
+			keep[k] = true
+		}
+	}
+	for _, v := range versions {
+		if len(keep) >= 2 {
+			break
+		}
+		keep[v.name] = true
+	}
+	for _, v := range versions {
+		if !keep[v.name] {
+			_ = os.RemoveAll(filepath.Join(root, v.name))
+		}
+	}
 }
 
 func saveVersion(root, version string) error {

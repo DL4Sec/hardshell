@@ -48,3 +48,60 @@ func TestConcurrentImageDownloadAndRepair(t *testing.T) {
 		t.Fatalf("cache repair made %d requests: %v", calls.Load(), err)
 	}
 }
+
+func TestPruneBaseImagesKeepsLatestTwo(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	oldTag, oldKernel, oldInitrd, oldTransport := BaseTag, KernelSHA, InitrdSHA, http.DefaultTransport
+	t.Cleanup(func() { BaseTag, KernelSHA, InitrdSHA, http.DefaultTransport = oldTag, oldKernel, oldInitrd, oldTransport })
+
+	blobs := map[string]string{}
+	setRelease := func(tag, k, i string) (string, string) {
+		BaseTag = tag
+		KernelSHA = fmt.Sprintf("%x", sha256.Sum256([]byte(k)))
+		InitrdSHA = fmt.Sprintf("%x", sha256.Sum256([]byte(i)))
+		blobs[KernelSHA] = k
+		blobs[InitrdSHA] = i
+		return KernelSHA, InitrdSHA
+	}
+	http.DefaultTransport = imageTransport(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "vmlinuz") {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(blobs[KernelSHA]))}, nil
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(blobs[InitrdSHA]))}, nil
+	})
+
+	k1, i1 := setRelease("v0.1.0", "k1", "i1")
+	if _, err := Image("vmlinuz", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Image("initramfs.cpio.gz", ""); err != nil {
+		t.Fatal(err)
+	}
+	k2, i2 := setRelease("v0.2.0", "k2", "i2")
+	if _, err := Image("vmlinuz", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Image("initramfs.cpio.gz", ""); err != nil {
+		t.Fatal(err)
+	}
+	k3, i3 := setRelease("v0.3.0", "k3", "i3")
+	if _, err := Image("vmlinuz", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Image("initramfs.cpio.gz", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	baseDir := home + "/.cache/agentbox/base"
+	for _, pruned := range []string{k1, i1} {
+		if _, err := os.Stat(baseDir + "/" + pruned); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be pruned, err=%v", pruned, err)
+		}
+	}
+	for _, kept := range []string{k2, i2, k3, i3} {
+		if _, err := os.Stat(baseDir + "/" + kept); err != nil {
+			t.Fatalf("expected %s to be kept: %v", kept, err)
+		}
+	}
+}
