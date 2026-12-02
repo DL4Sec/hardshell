@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,12 +58,12 @@ func ImageWithStatus(name, override string, status func(string)) (string, error)
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(cache, "base", digest)
+	baseRoot := filepath.Join(cache, "base")
+	dir := filepath.Join(baseRoot, digest)
 	unlock, err := provision.Lock(dir)
 	if err != nil {
 		return "", err
 	}
-	defer unlock()
 	path := filepath.Join(dir, name)
 	if !provision.Verified(path, digest) {
 		dlPrefix := "Downloading " + name
@@ -75,7 +76,64 @@ func ImageWithStatus(name, override string, status func(string)) (string, error)
 		}
 		err = provision.DownloadWithProgress(repository+BaseTag+"/"+name, path, sha256.New(), digest, 0600, onProgress)
 	}
+	unlock()
+	if err == nil {
+		recordAndPruneBaseImages(baseRoot, BaseTag, KernelSHA, InitrdSHA, digest)
+	}
 	return path, err
+}
+
+type baseImageEntry struct {
+	Tag       string `json:"tag"`
+	KernelSHA string `json:"kernel_sha,omitempty"`
+	InitrdSHA string `json:"initrd_sha,omitempty"`
+}
+
+func recordAndPruneBaseImages(baseRoot, tag, kernelSHA, initrdSHA, activeDigest string) {
+	unlock, err := provision.Lock(baseRoot)
+	if err != nil {
+		return
+	}
+	defer unlock()
+
+	indexPath := filepath.Join(baseRoot, "index.json")
+	var entries []baseImageEntry
+	if data, err := os.ReadFile(indexPath); err == nil {
+		_ = json.Unmarshal(data, &entries)
+	}
+	updated := []baseImageEntry{{Tag: tag, KernelSHA: kernelSHA, InitrdSHA: initrdSHA}}
+	for _, e := range entries {
+		if e.Tag == tag && e.KernelSHA == kernelSHA && e.InitrdSHA == initrdSHA {
+			continue
+		}
+		updated = append(updated, e)
+		if len(updated) == 2 {
+			break
+		}
+	}
+	if data, err := json.Marshal(updated); err == nil {
+		if os.WriteFile(indexPath+".tmp", data, 0600) == nil {
+			_ = os.Rename(indexPath+".tmp", indexPath)
+		}
+	}
+	keep := map[string]bool{activeDigest: true}
+	for _, e := range updated {
+		if e.KernelSHA != "" {
+			keep[e.KernelSHA] = true
+		}
+		if e.InitrdSHA != "" {
+			keep[e.InitrdSHA] = true
+		}
+	}
+	dirs, err := os.ReadDir(baseRoot)
+	if err != nil {
+		return
+	}
+	for _, d := range dirs {
+		if d.IsDir() && checksum.MatchString(d.Name()) && !keep[d.Name()] {
+			_ = os.RemoveAll(filepath.Join(baseRoot, d.Name()))
+		}
+	}
 }
 
 func readURL(url string) ([]byte, error) {
@@ -235,5 +293,40 @@ func installUpdateWithStatus(root, link, tag string, status func(string)) error 
 	if err = os.Symlink(path, next); err != nil {
 		return err
 	}
-	return os.Rename(next, link)
+	if err = os.Rename(next, link); err != nil {
+		return err
+	}
+	pruneReleases(root, tag, Version)
+	return nil
+}
+
+func pruneReleases(root string, keepTags ...string) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	var tags []string
+	for _, e := range entries {
+		if e.IsDir() && stableTag.MatchString(e.Name()) {
+			tags = append(tags, e.Name())
+		}
+	}
+	slices.SortFunc(tags, func(a, b string) int { return semver.Compare(b, a) })
+	keep := map[string]bool{}
+	for _, k := range keepTags {
+		if stableTag.MatchString(k) {
+			keep[k] = true
+		}
+	}
+	for _, t := range tags {
+		if len(keep) >= 2 {
+			break
+		}
+		keep[t] = true
+	}
+	for _, t := range tags {
+		if !keep[t] {
+			_ = os.RemoveAll(filepath.Join(root, t))
+		}
+	}
 }

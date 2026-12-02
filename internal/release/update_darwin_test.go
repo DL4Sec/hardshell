@@ -77,3 +77,21 @@ func TestInstallVerifiedUpdate(t *testing.T) {
 		t.Fatalf("unexpected updated target %q", target)
 	}
 }
+
+func TestPruneReleasesKeepsLatestTwo(t *testing.T) {
+	root := t.TempDir()
+	for _, tag := range []string{"v0.1.0", "v0.2.0", "v0.3.0"} {
+		if err := os.MkdirAll(filepath.Join(root, tag), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pruneReleases(root, "v0.3.0", "v0.2.0")
+	if _, err := os.Stat(filepath.Join(root, "v0.1.0")); !os.IsNotExist(err) {
+		t.Fatalf("expected v0.1.0 to be pruned, err=%v", err)
+	}
+	for _, kept := range []string{"v0.2.0", "v0.3.0"} {
+		if _, err := os.Stat(filepath.Join(root, kept)); err != nil {
+			t.Fatalf("expected %s to be kept: %v", kept, err)
+		}
+	}
+}

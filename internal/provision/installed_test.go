@@ -99,4 +99,27 @@ func TestInstallAllAndApproveDrift(t *testing.T) {
 	if err != nil || !strings.Contains(dir, "/1.1.0/") {
 		t.Fatalf("failed refresh lost installed version: %s, %v", dir, err)
 	}
+
+	// Simulate a 3rd version (1.2.0) and verify 1.0.0 is pruned while 1.1.0 and 1.2.0 are kept.
+	claudeRoot := filepath.Dir(filepath.Dir(dir))
+	stalePkg := filepath.Join(claudeRoot, "1.1.0", "pkg-stale")
+	if err := os.MkdirAll(stalePkg, 0700); err != nil {
+		t.Fatal(err)
+	}
+	prunePackageDirs(filepath.Join(claudeRoot, "1.1.0"), filepath.Base(dir))
+	if _, err := os.Stat(stalePkg); !os.IsNotExist(err) {
+		t.Fatalf("expected stale pkg dir to be pruned, err=%v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(claudeRoot, "1.2.0"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	pruneAgentVersions(claudeRoot, "1.2.0", "1.1.0")
+	if _, err := os.Stat(filepath.Join(claudeRoot, "1.0.0")); !os.IsNotExist(err) {
+		t.Fatalf("expected 1.0.0 to be pruned, err=%v", err)
+	}
+	for _, kept := range []string{"1.1.0", "1.2.0"} {
+		if _, err := os.Stat(filepath.Join(claudeRoot, kept)); err != nil {
+			t.Fatalf("expected %s to be kept: %v", kept, err)
+		}
+	}
 }
