@@ -29,7 +29,13 @@ const cliName = "agentbox-darwin-arm64"
 var stableTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
 var checksum = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
+// Image resolves a pinned release image asset (or user-supplied override).
 func Image(name, override string) (string, error) {
+	return ImageWithStatus(name, override, nil)
+}
+
+// ImageWithStatus behaves like Image and reports download progress via status.
+func ImageWithStatus(name, override string, status func(string)) (string, error) {
 	if override != "" {
 		info, err := os.Stat(override)
 		if err != nil {
@@ -59,7 +65,15 @@ func Image(name, override string) (string, error) {
 	defer unlock()
 	path := filepath.Join(dir, name)
 	if !provision.Verified(path, digest) {
-		err = provision.Download(repository+BaseTag+"/"+name, path, sha256.New(), digest, 0600)
+		dlPrefix := "Downloading " + name
+		var onProgress func(written, total int64)
+		if status != nil {
+			status(dlPrefix)
+			onProgress = func(written, total int64) {
+				status(provision.FormatDownload(dlPrefix, written, total))
+			}
+		}
+		err = provision.DownloadWithProgress(repository+BaseTag+"/"+name, path, sha256.New(), digest, 0600, onProgress)
 	}
 	return path, err
 }
@@ -99,44 +113,64 @@ func managedPaths() (string, string, error) {
 }
 
 func Update(check bool) error {
+	_, _, err := UpdateWithStatus(check, nil)
+	return err
+}
+
+// UpdateWithStatus checks for or installs the latest stable release, reporting
+// progress via status. It returns the latest tag and whether an update was installed.
+func UpdateWithStatus(check bool, status func(string)) (string, bool, error) {
 	var root, link string
 	if !check {
 		var err error
 		root, link, err = managedPaths()
 		if err != nil {
-			return err
+			return "", false, err
 		}
 		unlock, err := provision.Lock(root)
 		if err != nil {
-			return err
+			return "", false, err
 		}
 		defer unlock()
 		if _, _, err = managedPaths(); err != nil {
-			return err
+			return "", false, err
+		}
+		if status != nil {
+			status("Checking latest release")
 		}
 	}
 	data, err := readURL("https://api.github.com/repos/DL4Sec/agentbox/releases/latest")
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	var latest struct {
 		Tag string `json:"tag_name"`
 	}
 	if err = json.Unmarshal(data, &latest); err != nil {
-		return err
+		return "", false, err
 	}
 	tag := latest.Tag
 	if !stableTag.MatchString(tag) || !semver.IsValid(tag) {
-		return fmt.Errorf("invalid stable release tag %q", tag)
+		return "", false, fmt.Errorf("invalid stable release tag %q", tag)
 	}
-	fmt.Printf("Installed %s, latest stable %s\n", Version, tag)
-	if check || semver.Compare(tag, Version) <= 0 {
-		return nil
+	if check {
+		fmt.Printf("Installed %s, latest stable %s\n", Version, tag)
+		return tag, false, nil
 	}
-	return installUpdate(root, link, tag)
+	if semver.Compare(tag, Version) <= 0 {
+		return tag, false, nil
+	}
+	if err := installUpdateWithStatus(root, link, tag, status); err != nil {
+		return tag, false, err
+	}
+	return tag, true, nil
 }
 
 func installUpdate(root, link, tag string) error {
+	return installUpdateWithStatus(root, link, tag, nil)
+}
+
+func installUpdateWithStatus(root, link, tag string, status func(string)) error {
 	prefix := repository + tag + "/"
 	sums, err := readURL(prefix + "SHA256SUMS")
 	if err != nil {
@@ -150,6 +184,9 @@ func installUpdate(root, link, tag string) error {
 			digest = f[0]
 		}
 	}
+	if err := scan.Err(); err != nil {
+		return err
+	}
 	if !checksum.MatchString(digest) {
 		return fmt.Errorf("missing valid CLI checksum")
 	}
@@ -158,8 +195,19 @@ func installUpdate(root, link, tag string) error {
 		return err
 	}
 	path := filepath.Join(dir, cliName)
-	if err = provision.Download(prefix+cliName, path, sha256.New(), digest, 0755); err != nil {
+	dlPrefix := "Downloading agentbox " + tag
+	var onProgress func(written, total int64)
+	if status != nil {
+		status(dlPrefix)
+		onProgress = func(written, total int64) {
+			status(provision.FormatDownload(dlPrefix, written, total))
+		}
+	}
+	if err = provision.DownloadWithProgress(prefix+cliName, path, sha256.New(), digest, 0755, onProgress); err != nil {
 		return err
+	}
+	if status != nil {
+		status("Verifying release signature")
 	}
 	if err = exec.Command("/usr/bin/codesign", "--verify", "--strict", "--arch", "arm64", path).Run(); err != nil {
 		return fmt.Errorf("invalid CLI signature: %w", err)

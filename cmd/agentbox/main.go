@@ -37,7 +37,7 @@ func run(args []string) int {
 			return 2
 		}
 		return 0
-	case "update", "refresh", "install-agents", "provision-agent":
+	case "init", "update", "refresh", "provision-agent":
 		return maintenance(args)
 	case "run":
 		return runSubcommand(args[1:])
@@ -176,19 +176,26 @@ func launch(args []string, shell bool) int {
 	}
 
 	p.Step("Checking guest image")
-	assets, toolchainDir, err := launchImages(*kernelFlag, *initrdFlag)
+	assets, toolchainDir, err := launchImages(*kernelFlag, *initrdFlag, p.Update)
 	if err != nil {
 		return fail(1, "%v", err)
 	}
 
-	p.Done()
 	if release.BaseTag != "" {
-		decide := func(id, installed, detected string) bool { return confirmVersion(id, installed, detected, quiet) }
-		toolchainDir, err = provision.Sync(selectedAgentID, false, decide, func(err error) { p.Logf("[agentbox] %v", err) })
+		p.Step("Syncing host agents")
+		decide := func(id, installed, detected string) bool {
+			var approved bool
+			p.WithPaused(func() {
+				approved = confirmVersion(id, installed, detected, quiet)
+			})
+			return approved
+		}
+		toolchainDir, err = provision.SyncWithStatus(selectedAgentID, false, decide, func(err error) { p.Logf("[agentbox] %v", err) }, p.Update)
 		if err != nil {
 			return fail(1, "%v", err)
 		}
 	}
+	p.Done()
 
 	eng := hardening.NewEngine()
 
@@ -502,6 +509,7 @@ func printUsage(out *os.File) {
 	fmt.Fprintln(out, "  agentbox run [-i] [--profile NAME] [--dir PATH] -- <command> [args...]")
 	fmt.Fprintln(out, "  agentbox shell [--profile NAME] [--dir PATH]")
 	fmt.Fprintln(out, "  agentbox config --help")
+	fmt.Fprintln(out, "  agentbox init")
 	fmt.Fprintln(out, "  agentbox update [--check]")
 	fmt.Fprintln(out, "  agentbox refresh [--agent <id>]")
 	fmt.Fprintln(out, "  agentbox version")

@@ -22,6 +22,7 @@ type Progress struct {
 	label    string
 	start    time.Time
 	active   bool
+	paused   bool
 	frame    int
 	ticking  bool
 	finished bool
@@ -58,6 +59,45 @@ func (p *Progress) Step(label string) {
 func (p *Progress) Done() { p.mu.Lock(); p.finalizeLocked(true); p.mu.Unlock() }
 func (p *Progress) Fail() { p.mu.Lock(); p.finalizeLocked(false); p.mu.Unlock() }
 
+// Update changes the active step label without restarting its timer.
+func (p *Progress) Update(label string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.quiet || p.finished || !p.active {
+		return
+	}
+	p.label = label
+	if p.tty && !p.paused {
+		p.drawLocked()
+	}
+}
+
+// WithPaused temporarily clears the spinner and restores the cursor while fn runs,
+// allowing interactive prompts on stderr without colliding with the ticker.
+func (p *Progress) WithPaused(fn func()) {
+	p.mu.Lock()
+	if p.finished || !p.active || !p.tty || p.quiet {
+		p.mu.Unlock()
+		fn()
+		return
+	}
+	p.paused = true
+	fmt.Fprint(p.out, "\r\x1b[2K\x1b[?25h")
+	p.mu.Unlock()
+
+	defer func() {
+		p.mu.Lock()
+		p.paused = false
+		if p.active && !p.finished {
+			fmt.Fprint(p.out, "\x1b[?25l")
+			p.drawLocked()
+		}
+		p.mu.Unlock()
+	}()
+
+	fn()
+}
+
 // Logf prints a message (always, even when quiet) without corrupting the spinner line.
 func (p *Progress) Logf(format string, args ...any) {
 	p.mu.Lock()
@@ -68,7 +108,7 @@ func (p *Progress) Logf(format string, args ...any) {
 		return
 	}
 	fmt.Fprintf(p.out, "\r\x1b[2K%s\r\n", msg)
-	if p.active && !p.finished {
+	if p.active && !p.finished && !p.paused {
 		p.drawLocked()
 	}
 }
@@ -99,7 +139,7 @@ func (p *Progress) tick() {
 			p.mu.Unlock()
 			return
 		}
-		if p.active {
+		if p.active && !p.paused {
 			p.frame++
 			p.drawLocked()
 		}
