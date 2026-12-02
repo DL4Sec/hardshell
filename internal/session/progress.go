@@ -3,6 +3,7 @@ package session
 import (
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 )
@@ -11,37 +12,42 @@ const progressLabelWidth = 28
 
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
-// Progress renders the startup checklist on stderr. On a TTY the active step has a
-// spinner and finished steps show ✓/✗ with elapsed time; otherwise each step is a
-// plain "[agentbox] <label>..." line. Lines end in \r\n so they render in raw mode.
+// Progress renders startup and maintenance progress on stderr. On a TTY each step
+// overrides the previous one in place with a spinner and elapsed time, and Complete
+// or Fail writes the final ✓/✗ summary line with total elapsed time; non-TTY mode
+// emits plain "[agentbox] <label>..." lines. Lines end in \r\n for raw mode.
 type Progress struct {
-	mu       sync.Mutex
-	out      io.Writer
-	tty      bool
-	quiet    bool
-	label    string
-	start    time.Time
-	active   bool
-	paused   bool
-	frame    int
-	ticking  bool
-	finished bool
+	mu         sync.Mutex
+	out        io.Writer
+	tty        bool
+	quiet      bool
+	label      string
+	start      time.Time
+	totalStart time.Time
+	active     bool
+	paused     bool
+	frame      int
+	ticking    bool
+	finished   bool
 }
 
 func NewProgress(out io.Writer, tty, quiet bool) *Progress {
 	return &Progress{out: out, tty: tty, quiet: quiet}
 }
 
-// Step marks any active step done and starts a new one.
+// Step transitions to a new step, overriding any active step in place on a TTY.
 func (p *Progress) Step(label string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.quiet || p.finished {
 		return
 	}
-	p.finalizeLocked(true)
+	now := time.Now()
+	if p.totalStart.IsZero() {
+		p.totalStart = now
+	}
 	p.label = label
-	p.start = time.Now()
+	p.start = now
 	p.active = true
 	p.frame = 0
 	if !p.tty {
@@ -56,20 +62,64 @@ func (p *Progress) Step(label string) {
 	p.drawLocked()
 }
 
-func (p *Progress) Done() { p.mu.Lock(); p.finalizeLocked(true); p.mu.Unlock() }
+// Done stops the active spinner without printing a final summary line.
+func (p *Progress) Done() {
+	p.mu.Lock()
+	if p.active && !p.finished {
+		p.active = false
+	}
+	p.mu.Unlock()
+}
+
+// Complete overrides the active line with a ✓ summary and total elapsed time.
+func (p *Progress) Complete(summary string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.quiet || p.finished {
+		return
+	}
+	p.active = false
+	if summary == "" {
+		summary = p.label
+	}
+	start := p.totalStart
+	if start.IsZero() {
+		start = time.Now()
+	}
+	elapsed := formatElapsed(time.Since(start))
+	if !p.tty {
+		fmt.Fprintf(p.out, "[agentbox] %s (%s)\n", summary, elapsed)
+		return
+	}
+	fmt.Fprintf(p.out, "\r\x1b[2K\x1b[32m✓\x1b[0m %-*s \x1b[2m%6s\x1b[0m\r\n", progressLabelWidth, summary, elapsed)
+}
+
 func (p *Progress) Fail() { p.mu.Lock(); p.finalizeLocked(false); p.mu.Unlock() }
 
-// Update changes the active step label without restarting its timer.
+// Update changes the active step label without finalizing the line. When the
+// base phase (ignoring any " (...)" progress suffix) changes, the step timer
+// resets while totalStart is preserved for Complete.
 func (p *Progress) Update(label string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.quiet || p.finished || !p.active {
 		return
 	}
+	if stepPhase(label) != stepPhase(p.label) {
+		p.start = time.Now()
+		p.frame = 0
+	}
 	p.label = label
 	if p.tty && !p.paused {
 		p.drawLocked()
 	}
+}
+
+func stepPhase(label string) string {
+	if i := strings.Index(label, " ("); i >= 0 {
+		return label[:i]
+	}
+	return label
 }
 
 // WithPaused temporarily clears the spinner and restores the cursor while fn runs,
@@ -148,7 +198,8 @@ func (p *Progress) tick() {
 }
 
 func (p *Progress) drawLocked() {
-	fmt.Fprintf(p.out, "\r\x1b[2K\x1b[36m%s\x1b[0m %s...", spinnerFrames[p.frame%len(spinnerFrames)], p.label)
+	elapsed := formatElapsed(time.Since(p.start))
+	fmt.Fprintf(p.out, "\r\x1b[2K\x1b[36m%s\x1b[0m %-*s \x1b[2m%6s\x1b[0m", spinnerFrames[p.frame%len(spinnerFrames)], progressLabelWidth, p.label, elapsed)
 }
 
 func (p *Progress) finalizeLocked(ok bool) {
