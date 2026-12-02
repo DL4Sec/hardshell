@@ -1,0 +1,144 @@
+package provision
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+
+	"github.com/dl4sec/agentbox/internal/agent"
+)
+
+// DecideVersion returns whether to install the detected version. An empty
+// installed version means this agent has never been provisioned.
+type DecideVersion func(id, installed, detected string) bool
+
+// Sync probes every supported host agent. Only the selected package is returned
+// for mounting. Installation runs request all failures so a retry can finish it.
+func Sync(selected string, install bool, decide DecideVersion, warn func(error)) (string, error) {
+	registry, err := agent.LoadDefaultRegistry()
+	if err != nil {
+		return "", err
+	}
+	var problems []error
+	var dir string
+	for _, id := range registry.IDs() {
+		profile, _ := registry.Get(id)
+		version, err := hostVersion(profile)
+		if errors.Is(err, exec.ErrNotFound) && id != selected {
+			continue
+		}
+		if err == nil {
+			var path string
+			path, err = syncVersion(profile, version, id == selected, install, decide)
+			if id == selected {
+				dir = path
+			}
+		}
+		if err != nil {
+			if install || id == selected {
+				problems = append(problems, fmt.Errorf("%s: %w", id, err))
+			} else {
+				warn(fmt.Errorf("%s: %w", id, err))
+			}
+		}
+	}
+	return dir, errors.Join(problems...)
+}
+
+// RefreshAgent explicitly approves the exact current host version.
+func RefreshAgent(id string) error {
+	registry, err := agent.LoadDefaultRegistry()
+	if err != nil {
+		return err
+	}
+	profile, err := registry.Get(id)
+	if err != nil {
+		return err
+	}
+	detected, err := hostVersion(profile)
+	if err != nil {
+		return err
+	}
+	_, err = syncVersion(profile, detected, true, true, nil)
+	return err
+}
+
+func syncVersion(profile agent.AgentProfile, detected string, selected, install bool, decide DecideVersion) (string, error) {
+	root, err := agentRoot(profile)
+	if err != nil {
+		return "", err
+	}
+	unlock, err := Lock(root)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	installed, err := installedVersion(root)
+	if err != nil {
+		return "", err
+	}
+	target := installed
+	if installed != detected && (install || (installed == "" && selected) || decide(profile.ID, installed, detected)) {
+		target = detected
+	}
+	if target == "" || (target == installed && !selected && !install) {
+		return "", nil
+	}
+	dir, err := prepareVersion(root, profile, target)
+	if err != nil {
+		return "", err
+	}
+	if target != installed {
+		if err = saveVersion(root, target); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
+}
+
+func saveVersion(root, version string) error {
+	path := filepath.Join(root, "installed")
+	if err := os.WriteFile(path+".tmp", []byte(version), 0600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}
+
+func installedVersion(root string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(root, "installed"))
+	if err == nil {
+		v := string(data)
+		if v == "" || versionPattern.FindString(v) != v {
+			return "", fmt.Errorf("invalid installed version in %s", root)
+		}
+		return v, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+
+	// Older builds stored one completed package index per version. Adopt the
+	// most recently prepared version on first use of the approval-aware CLI.
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", err
+	}
+	var newest time.Time
+	var version string
+	for _, entry := range entries {
+		if !entry.IsDir() || versionPattern.FindString(entry.Name()) != entry.Name() {
+			continue
+		}
+		info, err := os.Stat(filepath.Join(root, entry.Name(), "current.json"))
+		if err == nil && info.ModTime().After(newest) {
+			version, newest = entry.Name(), info.ModTime()
+		}
+	}
+	if version != "" {
+		return version, saveVersion(root, version)
+	}
+	return "", nil
+}

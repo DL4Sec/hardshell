@@ -16,3 +16,7 @@ test:
 
 clean:
 	rm -rf bin guest/out "$(HOME)/.cache/agentbox/images"
+
+.PHONY: guest-base
+guest-base:
+	./guest/build_alpine.sh --base-only "$(CURDIR)/guest/out/base"

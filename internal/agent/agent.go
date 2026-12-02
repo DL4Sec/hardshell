@@ -14,6 +14,7 @@ const guestHomeDir = "/root"
 
 // AgentProfile defines the declarative specification for a supported coding agent.
 type AgentProfile struct {
+	Distribution     Distribution      `json:"distribution"`
 	ID               string            `json:"id"`
 	Name             string            `json:"name"`
 	Binary           string            `json:"binary"`

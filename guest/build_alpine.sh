@@ -4,6 +4,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 OUT_DIR="${SCRIPT_DIR}/out"
+BASE_ONLY=false
+case "${1:-}" in
+  --base-only) BASE_ONLY=true; OUT_DIR="${2:?base output directory required}" ;;
+  "") ;;
+  *) echo "usage: $0 [--base-only OUT_DIR]" >&2; exit 2 ;;
+esac
 CACHE_DIR="${HOME}/.cache/agentbox/images"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agentbox-alpine-build.XXXXXX")"
 
@@ -20,12 +26,10 @@ case "${HOST_ARCH}" in
 	arm64|aarch64)
 		ALPINE_ARCH="aarch64"
 		GO_ARCH="arm64"
-		NPM_ARCH="arm64"
 		;;
 	x86_64|amd64)
 		ALPINE_ARCH="x86_64"
 		GO_ARCH="amd64"
-		NPM_ARCH="x64"
 		;;
 	*)
 		echo "[build_alpine] unsupported host architecture: ${HOST_ARCH}" >&2
@@ -34,7 +38,7 @@ case "${HOST_ARCH}" in
 esac
 
 echo "[build_alpine] Targeting Alpine ${ALPINE_BRANCH} (${ALPINE_ARCH}, GOARCH=${GO_ARCH})"
-mkdir -p "${OUT_DIR}/toolchain/bin" "${CACHE_DIR}/toolchain/bin"
+mkdir -p "${OUT_DIR}"
 
 # 1. Resolve and download alpine-minirootfs with SHA-256 verification
 RELEASES_YAML="${WORK_DIR}/latest-releases.yaml"
@@ -176,103 +180,33 @@ if [[ -n "${KVER_DIR}" ]]; then
 fi
 
 # 5. Provision host-detected coding agents into read-only toolchain mount
-should_install_agent() {
-	local agent_bin="$1"
-	if [[ ",${AGENTBOX_FORCE_AGENTS:-}," == *",${agent_bin},"* ]]; then
-		return 0
-	fi
-	command -v "${agent_bin}" >/dev/null 2>&1
-}
-
-# Resolve "<name>@<version>|<tarball-url>" for the first matching npm package.
-# HTTP goes through curl (system trust store) rather than Python urllib, which
-# fails with CERTIFICATE_VERIFY_FAILED on python.org/venv builds lacking a CA bundle.
-resolve_npm_tarball() {
-	local desired_ver="$1"
-	shift
-	local pkg tag meta info
-	for pkg in "$@"; do
-		for tag in ${desired_ver:+"${desired_ver}"} latest; do
-			meta="$(curl -fsSL --max-time 15 "https://registry.npmjs.org/${pkg}/${tag}" 2>/dev/null)" || continue
-			info="$(printf '%s' "${meta}" | python3 -c '
+if ! "${BASE_ONLY}"; then
+	# Keep both local detection and cleanup in sync with the embedded agent registry.
+	python3 - "${REPO_ROOT}/internal/agent/registry.json" > "${WORK_DIR}/agents.tsv" <<'PYREG'
 import json, sys
-d = json.load(sys.stdin)
-t = d.get("dist", {}).get("tarball", "")
-if not t:
-    sys.exit(1)
-print("%s@%s|%s" % (d.get("name", ""), d.get("version", ""), t))
-')" || continue
-			if [[ -n "${desired_ver}" && "${tag}" == "latest" ]]; then
-				echo "[build_alpine] WARN: ${pkg}@${desired_ver} not found; falling back to latest" >&2
-			fi
-			echo "${info}"
-			return 0
-		done
-	done
-	echo "[build_alpine] ERROR: could not resolve npm tarball for: $* (version: ${desired_ver:-latest})" >&2
-	return 1
-}
 
-if should_install_agent "claude"; then
-	HOST_CLAUDE_VER="$(claude --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
-	echo "[build_alpine] Detected 'claude' on host (version: ${HOST_CLAUDE_VER:-unknown}); provisioning Linux musl binary..."
-	CLAUDE_NPM_PKG="@anthropic-ai/claude-code-linux-${NPM_ARCH}-musl"
-	CLAUDE_INFO="$(resolve_npm_tarball "${HOST_CLAUDE_VER}" "${CLAUDE_NPM_PKG}")"
-	CLAUDE_RESOLVED="${CLAUDE_INFO%%|*}"
-	CLAUDE_TARBALL="${CLAUDE_INFO#*|}"
-	echo "[build_alpine] Downloading ${CLAUDE_RESOLVED}..."
-	mkdir -p "${WORK_DIR}/claude-pkg"
-	curl -fsSL "${CLAUDE_TARBALL}" | tar -xz -C "${WORK_DIR}/claude-pkg"
-	cp "${WORK_DIR}/claude-pkg/package/claude" "${OUT_DIR}/toolchain/bin/claude"
-	chmod 0755 "${OUT_DIR}/toolchain/bin/claude"
-	cp "${OUT_DIR}/toolchain/bin/claude" "${CACHE_DIR}/toolchain/bin/claude"
-else
-	echo "[build_alpine] Skipping 'claude' provisioning (not installed on host)"
-fi
-
-if should_install_agent "opencode"; then
-	HOST_OPENCODE_VER="$(opencode --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
-	echo "[build_alpine] Detected 'opencode' on host (version: ${HOST_OPENCODE_VER:-unknown}); provisioning Linux musl binary..."
-	OPENCODE_INFO="$(resolve_npm_tarball "${HOST_OPENCODE_VER}" \
-		"@opencode/cli-linux-${NPM_ARCH}-musl" \
-		"@opencode-ai/cli-linux-${NPM_ARCH}-musl" \
-		"opencode-linux-${NPM_ARCH}-musl")"
-	OPENCODE_RESOLVED="${OPENCODE_INFO%%|*}"
-	OPENCODE_TARBALL="${OPENCODE_INFO#*|}"
-	echo "[build_alpine] Downloading ${OPENCODE_RESOLVED}..."
-	mkdir -p "${WORK_DIR}/opencode-pkg"
-	curl -fsSL "${OPENCODE_TARBALL}" | tar -xz -C "${WORK_DIR}/opencode-pkg"
-	cp "${WORK_DIR}/opencode-pkg/package/bin/opencode" "${OUT_DIR}/toolchain/bin/opencode"
-	chmod 0755 "${OUT_DIR}/toolchain/bin/opencode"
-	cp "${OUT_DIR}/toolchain/bin/opencode" "${CACHE_DIR}/toolchain/bin/opencode"
-else
-	echo "[build_alpine] Skipping 'opencode' provisioning (not installed on host)"
-fi
-
-if should_install_agent "codex"; then
-	HOST_CODEX_VER="$(codex --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
-	echo "[build_alpine] Detected 'codex' on host (version: ${HOST_CODEX_VER:-unknown}); provisioning Linux musl binary..."
-	if [[ -z "${HOST_CODEX_VER}" ]]; then
-		HOST_CODEX_VER="$(curl -fsSL --max-time 15 "https://registry.npmjs.org/@openai/codex/latest" 2>/dev/null | python3 -c 'import json, sys; print(json.load(sys.stdin).get("version", ""))' || true)"
-	fi
-	CODEX_INFO="$(resolve_npm_tarball "${HOST_CODEX_VER:+"${HOST_CODEX_VER}-linux-${NPM_ARCH}"}" \
-		"@openai/codex-linux-${NPM_ARCH}" \
-		"@openai/codex")"
-	CODEX_RESOLVED="${CODEX_INFO%%|*}"
-	CODEX_TARBALL="${CODEX_INFO#*|}"
-	echo "[build_alpine] Downloading ${CODEX_RESOLVED}..."
-	mkdir -p "${WORK_DIR}/codex-pkg"
-	curl -fsSL "${CODEX_TARBALL}" | tar -xz -C "${WORK_DIR}/codex-pkg"
-	CODEX_VENDOR_BIN="${WORK_DIR}/codex-pkg/package/vendor/${ALPINE_ARCH}-unknown-linux-musl/bin"
-	for codex_bin in codex codex-code-mode-host; do
-		if [[ -f "${CODEX_VENDOR_BIN}/${codex_bin}" ]]; then
-			cp "${CODEX_VENDOR_BIN}/${codex_bin}" "${OUT_DIR}/toolchain/bin/${codex_bin}"
-			chmod 0755 "${OUT_DIR}/toolchain/bin/${codex_bin}"
-			cp "${OUT_DIR}/toolchain/bin/${codex_bin}" "${CACHE_DIR}/toolchain/bin/${codex_bin}"
+with open(sys.argv[1]) as registry:
+    for agent in json.load(registry)["agents"]:
+        binaries = sorted({entry["binary"] for entry in agent["distribution"]["files"]})
+        print(agent["id"], agent["binary"], ",".join(binaries), sep="\t")
+PYREG
+	mkdir -p "${WORK_DIR}/agents/bin"
+	while IFS=$'\t' read -r agent binary files; do
+		if command -v "${binary}" >/dev/null 2>&1 || [[ ",${AGENTBOX_FORCE_AGENTS:-}," == *",${agent},"* ]]; then
+			package_dir="$(cd "${REPO_ROOT}" && go run ./cmd/agentbox provision-agent "${agent}")"
+			cp "${package_dir}/bin/"* "${WORK_DIR}/agents/bin/"
 		fi
+	done < "${WORK_DIR}/agents.tsv"
+	for target in "${OUT_DIR}/toolchain" "${CACHE_DIR}/toolchain"; do
+		mkdir -p "${target}/bin"
+		while IFS=$'\t' read -r agent binary files; do
+			IFS=, read -ra binaries <<< "${files}"
+			for binary in "${binaries[@]}"; do
+				rm -f "${target}/bin/${binary}"
+			done
+		done < "${WORK_DIR}/agents.tsv"
+		cp -R "${WORK_DIR}/agents/bin/." "${target}/bin/"
 	done
-else
-	echo "[build_alpine] Skipping 'codex' provisioning (not installed on host)"
 fi
 
 # 6. Compile static Go /init binary into rootfs
@@ -290,6 +224,8 @@ echo "[build_alpine] Packaging initramfs.cpio.gz..."
 	cd "${ROOTFS_DIR}"
 	find . -print0 | cpio --null -o -H newc -R 0:0 2>/dev/null | gzip -1 > "${OUT_DIR}/initramfs.cpio.gz"
 )
+
+if "${BASE_ONLY}"; then exit 0; fi
 
 # 8. Populate ~/.cache/agentbox/images
 cp "${OUT_DIR}/vmlinuz" "${CACHE_DIR}/vmlinuz"

@@ -4,6 +4,20 @@
       "id": "claude",
       "name": "Claude Code",
       "binary": "claude",
+      "distribution": {
+        "packages": [
+          {
+            "name": "@anthropic-ai/claude-code-linux-{arch}-musl",
+            "version": "{version}"
+          }
+        ],
+        "files": [
+          {
+            "source": "package/claude",
+            "binary": "claude"
+          }
+        ]
+      },
       "allowed_domains": ["anthropic.com", "claude.com", "claude.ai"],
       "connector_domains": ["mcp-proxy.anthropic.com"],
       "default_args": [],
@@ -74,6 +88,28 @@
       "id": "opencode",
       "name": "OpenCode",
       "binary": "opencode",
+      "distribution": {
+        "packages": [
+          {
+            "name": "@opencode/cli-linux-{arch}-musl",
+            "version": "{version}"
+          },
+          {
+            "name": "@opencode-ai/cli-linux-{arch}-musl",
+            "version": "{version}"
+          },
+          {
+            "name": "opencode-linux-{arch}-musl",
+            "version": "{version}"
+          }
+        ],
+        "files": [
+          {
+            "source": "package/bin/opencode",
+            "binary": "opencode"
+          }
+        ]
+      },
       "allowed_domains": ["anthropic.com", "openai.com", "chatgpt.com", "opencode.ai", "models.dev", "googleapis.com", "openrouter.ai", "githubcopilot.com"],
       "default_args": [],
       "config_dirs": [
@@ -157,6 +193,30 @@
       "id": "codex",
       "name": "Codex CLI",
       "binary": "codex",
+      "distribution": {
+        "packages": [
+          {
+            "name": "@openai/codex",
+            "version": "{version}-linux-{arch}"
+          }
+        ],
+        "files": [
+          {
+            "source": "package/vendor/{target}/bin/codex",
+            "binary": "codex"
+          },
+          {
+            "source": "package/vendor/{target}/codex/codex",
+            "binary": "codex"
+          },
+          {
+            "source": "package/vendor/{target}/bin/codex-code-mode-host",
+            "binary": "codex-code-mode-host",
+            "optional": true
+          }
+        ],
+        "version_package": "@openai/codex"
+      },
       "allowed_domains": ["openai.com", "chatgpt.com"],
       "connector_domains": [],
       "default_args": [],

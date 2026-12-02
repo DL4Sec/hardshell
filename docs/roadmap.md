@@ -46,9 +46,9 @@
 **Goal:** Install, launch, and update AgentBox without building the guest locally.
 
 - [ ] Distribute verified guest images and obtain them automatically on first use.
-- [ ] Provision supported agents at runtime to match the host installation.
+- [x] Install every detected supported agent and offer to match changed host versions at launch.
 - [ ] Detect stale images and agent versions, and let users refresh them.
-- [ ] Offer a one-line installer and Homebrew installation, release checks, and CLI updates.
+- [ ] Offer a one-line Apple Silicon installer, release checks, and CLI updates.
 
 ## Phase 6: Workspace management
 
@@ -83,6 +83,9 @@
 - [ ] Verify session behavior and release packages across supported platforms.
 
 ## Backlog (Unscheduled)
+
+- [ ] Offer Homebrew installation.
+- [ ] Distribute prebuilt releases for Intel Macs.
 
 - [ ] Let users opt in to selected connectors, custom model provider harnesses, MCP servers, skills, custom subagents, commands, or plugins while keeping sandbox isolation and filtered networking.
 - [ ] Detect host or guest OAuth token refreshes and keep mirrored credentials synchronized across active sessions.

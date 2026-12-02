@@ -12,13 +12,36 @@
 - [x] Interactive Agent Sessions
 - [x] Sandbox Controls and Feedback
 - [x] Global Configuration and Profiles
-- [ ] Installation and Updates
+- [x] Installation and Updates
 - [ ] Workspace Management
 - [ ] Agent Credential Hardening
 - [ ] Post-Session Workspace Audit
 - [ ] Additional Host Platforms (Linux & Windows)
 
 ## Quickstart (macOS)
+
+### Apple Silicon release installation
+
+The release installer becomes available with the first published Phase 5 release.
+
+```sh
+curl -fsSL https://github.com/DL4Sec/agentbox/releases/latest/download/install.sh | /bin/sh
+agentbox --claude
+```
+
+The installer detects every supported coding agent on your Mac’s PATH and prepares its matching Linux version before installing the CLI in `~/.local/bin`. With no supported agents installed, you can still use the base shell. The first launch downloads the pinned Alpine guest.
+
+Every release session checks the host versions, including shell sessions. If Claude has changed while you’re launching Codex, AgentBox offers to switch its installed Claude version. Enter or `n` keeps the installed version and asks again on a later interactive launch. Quiet and noninteractive launches keep existing versions automatically. Selecting a newly installed host agent prepares it on first use. Sessions mount only the selected agent. Use `refresh --agent <id>` to explicitly adopt its current host version.
+
+```sh
+agentbox update --check        # Compare with the latest stable release
+agentbox update                # Update the installer-managed CLI
+agentbox refresh --agent codex # Verify or repair the guest and prepare Codex
+```
+
+The installer and updater trust the official GitHub release channel. The release executable uses ad hoc signing with the macOS virtualization entitlement. See the [release trust model](docs/design.md#release-distribution).
+
+### Build from source
 
 **Prerequisites:** macOS 13+ (Apple Silicon or Intel), the Go toolchain specified in `go.mod`, `curl`, `python3`, and Xcode Command Line Tools (`codesign`). Build the guest and CLI from the same checkout.
 
@@ -117,6 +140,8 @@ Usage:
   agentbox shell [-q] [--profile NAME] [--dir PATH]
   agentbox config --help
   agentbox version
+  agentbox update [--check]
+  agentbox refresh [--agent <id>]
 ```
 
 | Flag | Default | Description |
@@ -129,10 +154,13 @@ Usage:
 | `--dir <path>` | `.` | Host project directory mounted at `/workspace`. |
 | `-i`, `--interactive` | `false` (`true` for agents/`shell`) | Allocate a guest PTY and forward terminal resize events. |
 | `-q`, `--quiet` | `false` | Hide the startup progress checklist. |
-| `--kernel <path>` | `~/.cache/agentbox/images/vmlinuz` | Override guest Linux kernel image path. |
-| `--initrd <path>` | `~/.cache/agentbox/images/initramfs.cpio.gz` | Override guest initramfs image path. |
+| `--kernel <path>` | Pinned release kernel or local build | Override guest Linux kernel image path. |
+| `--initrd <path>` | Pinned release initramfs or local build | Override guest initramfs image path. |
 
 ## Documentation & Development
+
+To publish from an Apple Silicon Mac, install the supported host agents and sign in with `gh auth login` using an account with release access.
+From a clean checkout matching GitHub’s current `main`, run `./scripts/release.sh vX.Y.Z` to build, test in a VM, verify the uploaded assets, and publish.
 
 - **System Architecture & Threat Model:** [`docs/design.md`](docs/design.md)
 - **Development Roadmap:** [`docs/roadmap.md`](docs/roadmap.md)
