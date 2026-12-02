@@ -38,7 +38,7 @@ install_agentbox() {
     test "$(/usr/bin/plutil -extract 'com\.apple\.security\.virtualization' raw -o - "$tmp/entitlements.plist")" = true
     test "$("$tmp/$asset" version)" = "agentbox $tag"
     echo "Preparing supported coding agents found on this Mac..."
-    "$tmp/$asset" install-agents
+    "$tmp/$asset" init
     mv "$tmp/$asset" "$root/$asset"
     ln -s "$root/$asset" "$bin/agentbox"
     printf 'Installed AgentBox %s at %s/agentbox\n' "$tag" "$bin"

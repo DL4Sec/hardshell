@@ -82,3 +82,23 @@ func TestFirstWriteHook(t *testing.T) {
 		t.Fatalf("hook must run before the first byte, got %q", got)
 	}
 }
+
+func TestProgressUpdateAndWithPaused(t *testing.T) {
+	var buf bytes.Buffer
+	p := NewProgress(&buf, true, false)
+	p.Step("Syncing host agents")
+	p.Update("Downloading claude 2.1.0 (50%)")
+	p.WithPaused(func() {
+		buf.WriteString("[prompt]")
+	})
+	p.Done()
+	p.Finish()
+
+	out := buf.String()
+	if !strings.Contains(out, "Downloading claude 2.1.0 (50%)") {
+		t.Fatalf("expected updated label in %q", out)
+	}
+	if !strings.Contains(out, "\x1b[?25h[prompt]\x1b[?25l") {
+		t.Fatalf("expected cursor restore/hide around WithPaused in %q", out)
+	}
+}

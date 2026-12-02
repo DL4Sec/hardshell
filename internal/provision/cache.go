@@ -50,6 +50,12 @@ func Verified(path, digest string) bool {
 
 // Download commits a file only after its complete contents match the supplied digest.
 func Download(url, path string, h hash.Hash, digest string, mode os.FileMode) error {
+	return DownloadWithProgress(url, path, h, digest, mode, nil)
+}
+
+// DownloadWithProgress behaves like Download and periodically reports bytes written
+// and total Content-Length (or -1 if unknown) when onProgress is non-nil.
+func DownloadWithProgress(url, path string, h hash.Hash, digest string, mode os.FileMode, onProgress func(written, total int64)) error {
 	resp, err := client.Get(url)
 	if err != nil {
 		return err
@@ -64,7 +70,12 @@ func Download(url, path string, h hash.Hash, digest string, mode os.FileMode) er
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	if _, err = io.Copy(io.MultiWriter(f, h), resp.Body); err != nil {
+
+	dst := io.MultiWriter(f, h)
+	if onProgress != nil {
+		dst = io.MultiWriter(dst, &progressTracker{total: resp.ContentLength, onProgress: onProgress})
+	}
+	if _, err = io.Copy(dst, resp.Body); err != nil {
 		return err
 	}
 	if hex.EncodeToString(h.Sum(nil)) != digest {
@@ -77,4 +88,34 @@ func Download(url, path string, h hash.Hash, digest string, mode os.FileMode) er
 		return err
 	}
 	return os.Rename(f.Name(), path)
+}
+
+// FormatDownload formats a concise progress label for an in-flight download.
+func FormatDownload(prefix string, written, total int64) string {
+	if total > 0 {
+		pct := min(written*100/total, 100)
+		return fmt.Sprintf("%s (%d%% · %.1f/%.1f MB)", prefix, pct, float64(written)/(1<<20), float64(total)/(1<<20))
+	}
+	if written > 0 {
+		return fmt.Sprintf("%s (%.1f MB)", prefix, float64(written)/(1<<20))
+	}
+	return prefix
+}
+
+type progressTracker struct {
+	written    int64
+	total      int64
+	lastReport time.Time
+	onProgress func(written, total int64)
+}
+
+func (p *progressTracker) Write(b []byte) (int, error) {
+	n := len(b)
+	p.written += int64(n)
+	now := time.Now()
+	if p.lastReport.IsZero() || now.Sub(p.lastReport) >= 100*time.Millisecond || (p.total > 0 && p.written >= p.total) {
+		p.lastReport = now
+		p.onProgress(p.written, p.total)
+	}
+	return n, nil
 }

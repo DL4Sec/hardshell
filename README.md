@@ -139,6 +139,7 @@ Usage:
   agentbox run [-q] [-i] [--profile NAME] [--dir PATH] -- <command> [args...]
   agentbox shell [-q] [--profile NAME] [--dir PATH]
   agentbox config --help
+  agentbox init
   agentbox version
   agentbox update [--check]
   agentbox refresh [--agent <id>]

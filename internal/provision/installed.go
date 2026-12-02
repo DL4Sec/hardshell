@@ -18,6 +18,11 @@ type DecideVersion func(id, installed, detected string) bool
 // Sync probes every supported host agent. Only the selected package is returned
 // for mounting. Installation runs request all failures so a retry can finish it.
 func Sync(selected string, install bool, decide DecideVersion, warn func(error)) (string, error) {
+	return SyncWithStatus(selected, install, decide, warn, nil)
+}
+
+// SyncWithStatus behaves like Sync and reports provisioning status updates.
+func SyncWithStatus(selected string, install bool, decide DecideVersion, warn func(error), status func(string)) (string, error) {
 	registry, err := agent.LoadDefaultRegistry()
 	if err != nil {
 		return "", err
@@ -32,7 +37,7 @@ func Sync(selected string, install bool, decide DecideVersion, warn func(error))
 		}
 		if err == nil {
 			var path string
-			path, err = syncVersion(profile, version, id == selected, install, decide)
+			path, err = syncVersion(profile, version, id == selected, install, decide, status)
 			if id == selected {
 				dir = path
 			}
@@ -50,23 +55,30 @@ func Sync(selected string, install bool, decide DecideVersion, warn func(error))
 
 // RefreshAgent explicitly approves the exact current host version.
 func RefreshAgent(id string) error {
-	registry, err := agent.LoadDefaultRegistry()
-	if err != nil {
-		return err
-	}
-	profile, err := registry.Get(id)
-	if err != nil {
-		return err
-	}
-	detected, err := hostVersion(profile)
-	if err != nil {
-		return err
-	}
-	_, err = syncVersion(profile, detected, true, true, nil)
+	_, err := RefreshAgentWithStatus(id, nil)
 	return err
 }
 
-func syncVersion(profile agent.AgentProfile, detected string, selected, install bool, decide DecideVersion) (string, error) {
+// RefreshAgentWithStatus refreshes id to match the host version, reporting
+// progress via status and returning the provisioned version.
+func RefreshAgentWithStatus(id string, status func(string)) (string, error) {
+	registry, err := agent.LoadDefaultRegistry()
+	if err != nil {
+		return "", err
+	}
+	profile, err := registry.Get(id)
+	if err != nil {
+		return "", err
+	}
+	detected, err := hostVersion(profile)
+	if err != nil {
+		return "", err
+	}
+	_, err = syncVersion(profile, detected, true, true, nil, status)
+	return detected, err
+}
+
+func syncVersion(profile agent.AgentProfile, detected string, selected, install bool, decide DecideVersion, status func(string)) (string, error) {
 	root, err := agentRoot(profile)
 	if err != nil {
 		return "", err
@@ -87,7 +99,7 @@ func syncVersion(profile agent.AgentProfile, detected string, selected, install 
 	if target == "" || (target == installed && !selected && !install) {
 		return "", nil
 	}
-	dir, err := prepareVersion(root, profile, target)
+	dir, err := prepareVersion(root, profile, target, status)
 	if err != nil {
 		return "", err
 	}

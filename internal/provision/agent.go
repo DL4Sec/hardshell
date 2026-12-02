@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -169,7 +170,7 @@ func Agent(id string, allowMissing bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return prepareVersion(parent, profile, version)
+	return prepareVersion(parent, profile, version, nil)
 }
 
 func hostVersion(profile agent.AgentProfile) (string, error) {
@@ -211,7 +212,7 @@ func agentRoot(profile agent.AgentProfile) (string, error) {
 	return filepath.Join(cache, "agents", profile.ID, packageArch()), nil
 }
 
-func prepareVersion(root string, profile agent.AgentProfile, version string) (string, error) {
+func prepareVersion(root string, profile agent.AgentProfile, version string, status func(string)) (string, error) {
 	id, arch := profile.ID, packageArch()
 	if version == "latest" && profile.Distribution.VersionPackage != "" {
 		resp, err := client.Get("https://registry.npmjs.org/" + profile.Distribution.VersionPackage + "/latest")
@@ -219,6 +220,9 @@ func prepareVersion(root string, profile agent.AgentProfile, version string) (st
 			return "", err
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return "", fmt.Errorf("registry: %s", resp.Status)
+		}
 		var m metadata
 		if err = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&m); err != nil {
 			return "", err
@@ -264,8 +268,21 @@ func prepareVersion(root string, profile agent.AgentProfile, version string) (st
 		}
 	}()
 	archive := filepath.Join(dir, "package.tgz")
-	if err = Download(m.Dist.Tarball, archive, sha512.New(), hex.EncodeToString(raw), 0600); err != nil {
+	dlPrefix := fmt.Sprintf("Downloading %s %s", id, version)
+	if status != nil {
+		status(dlPrefix)
+	}
+	var onProgress func(written, total int64)
+	if status != nil {
+		onProgress = func(written, total int64) {
+			status(FormatDownload(dlPrefix, written, total))
+		}
+	}
+	if err = DownloadWithProgress(m.Dist.Tarball, archive, sha512.New(), hex.EncodeToString(raw), 0600, onProgress); err != nil {
 		return "", err
+	}
+	if status != nil {
+		status(fmt.Sprintf("Unpacking %s %s", id, version))
 	}
 	bin := filepath.Join(dir, "bin")
 	if err = os.Mkdir(bin, 0755); err != nil {
