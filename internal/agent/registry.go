@@ -58,6 +58,9 @@ func ParseRegistry(data []byte) (*Registry, error) {
 				}
 			}
 		}
+		if err := a.Distribution.validate(a.Binary); err != nil {
+			return nil, fmt.Errorf("agent %s distribution: %w", a.ID, err)
+		}
 		byID[a.ID] = a
 	}
 	return &Registry{byID: byID}, nil

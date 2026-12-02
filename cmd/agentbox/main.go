@@ -15,10 +15,10 @@ import (
 	"github.com/dl4sec/agentbox/internal/config"
 	"github.com/dl4sec/agentbox/internal/driver"
 	"github.com/dl4sec/agentbox/internal/hardening"
+	"github.com/dl4sec/agentbox/internal/provision"
+	"github.com/dl4sec/agentbox/internal/release"
 	"github.com/dl4sec/agentbox/internal/session"
 )
-
-const version = "0.4.0-phase4"
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -37,6 +37,8 @@ func run(args []string) int {
 			return 2
 		}
 		return 0
+	case "update", "refresh", "install-agents", "provision-agent":
+		return maintenance(args)
 	case "run":
 		return runSubcommand(args[1:])
 	case "--claude":
@@ -48,7 +50,7 @@ func run(args []string) int {
 	case "shell":
 		return launch(args[1:], true)
 	case "version", "--version", "-v":
-		fmt.Printf("agentbox v%s\n", version)
+		fmt.Printf("agentbox %s\n", release.Version)
 		return 0
 	case "help", "--help", "-h":
 		printUsage(os.Stdout)
@@ -174,9 +176,18 @@ func launch(args []string, shell bool) int {
 	}
 
 	p.Step("Checking guest image")
-	assets, toolchainDir, err := resolveImageAssets(*kernelFlag, *initrdFlag)
+	assets, toolchainDir, err := launchImages(*kernelFlag, *initrdFlag)
 	if err != nil {
 		return fail(1, "%v", err)
+	}
+
+	p.Done()
+	if release.BaseTag != "" {
+		decide := func(id, installed, detected string) bool { return confirmVersion(id, installed, detected, quiet) }
+		toolchainDir, err = provision.Sync(selectedAgentID, false, decide, func(err error) { p.Logf("[agentbox] %v", err) })
+		if err != nil {
+			return fail(1, "%v", err)
+		}
 	}
 
 	eng := hardening.NewEngine()
@@ -491,5 +502,7 @@ func printUsage(out *os.File) {
 	fmt.Fprintln(out, "  agentbox run [-i] [--profile NAME] [--dir PATH] -- <command> [args...]")
 	fmt.Fprintln(out, "  agentbox shell [--profile NAME] [--dir PATH]")
 	fmt.Fprintln(out, "  agentbox config --help")
+	fmt.Fprintln(out, "  agentbox update [--check]")
+	fmt.Fprintln(out, "  agentbox refresh [--agent <id>]")
 	fmt.Fprintln(out, "  agentbox version")
 }
