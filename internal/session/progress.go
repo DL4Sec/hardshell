@@ -15,7 +15,7 @@ var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 // Progress renders startup and maintenance progress on stderr. On a TTY each step
 // overrides the previous one in place with a spinner and elapsed time, and Complete
 // or Fail writes the final ✓/✗ summary line with total elapsed time; non-TTY mode
-// emits plain "[agentbox] <label>..." lines. Lines end in \r\n for raw mode.
+// emits plain "• <label>..." lines. Lines end in \r\n for raw mode.
 type Progress struct {
 	mu         sync.Mutex
 	out        io.Writer
@@ -51,7 +51,7 @@ func (p *Progress) Step(label string) {
 	p.active = true
 	p.frame = 0
 	if !p.tty {
-		fmt.Fprintf(p.out, "[agentbox] %s...\n", label)
+		fmt.Fprintf(p.out, "• %s...\n", label)
 		return
 	}
 	if !p.ticking {
@@ -88,7 +88,7 @@ func (p *Progress) Complete(summary string) {
 	}
 	elapsed := formatElapsed(time.Since(start))
 	if !p.tty {
-		fmt.Fprintf(p.out, "[agentbox] %s (%s)\n", summary, elapsed)
+		fmt.Fprintf(p.out, "✓ %s (%s)\n", summary, elapsed)
 		return
 	}
 	fmt.Fprintf(p.out, "\r\x1b[2K\x1b[32m✓\x1b[0m %-*s \x1b[2m%6s\x1b[0m\r\n", progressLabelWidth, summary, elapsed)
@@ -210,7 +210,7 @@ func (p *Progress) finalizeLocked(ok bool) {
 	elapsed := formatElapsed(time.Since(p.start))
 	if !p.tty {
 		if !ok {
-			fmt.Fprintf(p.out, "[agentbox] %s failed after %s\n", p.label, elapsed)
+			fmt.Fprintf(p.out, "✗ %s failed after %s\n", p.label, elapsed)
 		}
 		return
 	}
@@ -226,6 +226,24 @@ func formatElapsed(d time.Duration) string {
 		return fmt.Sprintf("%dms", d.Milliseconds())
 	}
 	return fmt.Sprintf("%.1fs", d.Seconds())
+}
+
+// ErrorLine formats a CLI error line with a ✗ icon (colored red on a TTY).
+func ErrorLine(tty bool, format string, args ...any) string {
+	msg := fmt.Sprintf(format, args...)
+	if tty {
+		return "\x1b[31m✗\x1b[0m " + msg
+	}
+	return "✗ " + msg
+}
+
+// WarnLine formats a CLI warning line with a ⚠ icon (colored yellow on a TTY).
+func WarnLine(tty bool, format string, args ...any) string {
+	msg := fmt.Sprintf(format, args...)
+	if tty {
+		return "\x1b[33m⚠\x1b[0m " + msg
+	}
+	return "⚠ " + msg
 }
 
 // FirstWriteHook returns a writer that runs fn once, synchronously, before the

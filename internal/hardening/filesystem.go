@@ -106,6 +106,22 @@ func (e *Engine) VerifyWorkspaceSymlinks(workspacePath string) ([]string, error)
 	return escaping, nil
 }
 
+// DiffSymlinks returns escaping symlinks present in after that were not identical in before,
+// capturing both newly created escaping symlinks and pre-existing symlinks whose target changed.
+func DiffSymlinks(before, after []string) []string {
+	seen := make(map[string]bool, len(before))
+	for _, s := range before {
+		seen[s] = true
+	}
+	var diff []string
+	for _, s := range after {
+		if !seen[s] {
+			diff = append(diff, s)
+		}
+	}
+	return diff
+}
+
 func isWithinRoot(root, target string) bool {
 	rel, err := filepath.Rel(root, target)
 	if err != nil {

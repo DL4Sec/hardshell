@@ -33,7 +33,7 @@ func run(args []string) int {
 	switch args[0] {
 	case "config":
 		if err := configCommand(args[1:]); err != nil {
-			fmt.Fprintln(os.Stderr, "[agentbox]", err)
+			fmt.Fprintln(os.Stderr, session.ErrorLine(session.IsTerminal(int(os.Stderr.Fd())), "%v", err))
 			return 2
 		}
 		return 0
@@ -56,7 +56,7 @@ func run(args []string) int {
 		printUsage(os.Stdout)
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "[agentbox] unknown command %q\n\n", args[0])
+		fmt.Fprintf(os.Stderr, "%s\n\n", session.ErrorLine(session.IsTerminal(int(os.Stderr.Fd())), "unknown command %q", args[0]))
 		printUsage(os.Stderr)
 		return 2
 	}
@@ -105,7 +105,7 @@ func launch(args []string, shell bool) int {
 			if k == "memory" {
 				field = "memory_mb"
 			}
-			fmt.Fprintf(os.Stderr, "[agentbox] --%s was removed. Use 'agentbox config profile set NAME %s VALUE', then launch with --profile NAME.\n", k, field)
+			fmt.Fprintln(os.Stderr, session.ErrorLine(session.IsTerminal(int(os.Stderr.Fd())), "--%s was removed. Use 'agentbox config profile set NAME %s VALUE', then launch with --profile NAME.", k, field))
 			return 2
 		}
 		fmt.Fprint(os.Stderr, diagnostics.String())
@@ -120,13 +120,13 @@ func launch(args []string, shell bool) int {
 
 	selectedAgentID, err := resolveAgentID(*agentFlag, *claudeFlag, *opencodeFlag, *codexFlag)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox] %v\n", err)
+		fmt.Fprintln(os.Stderr, session.ErrorLine(session.IsTerminal(int(os.Stderr.Fd())), "%v", err))
 		return 2
 	}
 
 	if shell {
 		if selectedAgentID != "" || len(passthroughArgs) > 0 {
-			fmt.Fprintln(os.Stderr, "[agentbox] shell takes no agent or command")
+			fmt.Fprintln(os.Stderr, session.ErrorLine(session.IsTerminal(int(os.Stderr.Fd())), "shell takes no agent or command"))
 			return 2
 		}
 		passthroughArgs = []string{"/bin/sh", "-l"}
@@ -134,7 +134,7 @@ func launch(args []string, shell bool) int {
 
 	resolvedDir, err := resolveWorkspaceDir(*workDirFlag)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox] %v\n", err)
+		fmt.Fprintln(os.Stderr, session.ErrorLine(session.IsTerminal(int(os.Stderr.Fd())), "%v", err))
 		return 1
 	}
 
@@ -154,7 +154,7 @@ func launch(args []string, shell bool) int {
 	}
 	policy, err := resolveConfig(path, *profileFlag, selectedAgentID)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "[agentbox]", err)
+		fmt.Fprintln(os.Stderr, session.ErrorLine(session.IsTerminal(int(os.Stderr.Fd())), "%v", err))
 		return 2
 	}
 	netPolicy, gitPolicy := hardening.NetworkPolicy(policy.Network), hardening.GitPolicy(policy.Git)
@@ -165,13 +165,14 @@ func launch(args []string, shell bool) int {
 			quiet = *quietFlag
 		}
 	})
-	p := session.NewProgress(os.Stderr, session.IsTerminal(int(os.Stderr.Fd())), quiet)
+	stderrTTY := session.IsTerminal(int(os.Stderr.Fd()))
+	p := session.NewProgress(os.Stderr, stderrTTY, quiet)
 	defer p.Finish()
 	// fail marks the active step as failed, then prints the error below it.
 	fail := func(code int, format string, args ...any) int {
 		p.Fail()
 		p.Finish()
-		fmt.Fprintf(os.Stderr, "[agentbox] "+format+"\n", args...)
+		fmt.Fprintln(os.Stderr, session.ErrorLine(stderrTTY, format, args...))
 		return code
 	}
 
@@ -190,7 +191,7 @@ func launch(args []string, shell bool) int {
 			})
 			return approved
 		}
-		toolchainDir, err = provision.SyncWithStatus(selectedAgentID, false, decide, func(err error) { p.Logf("[agentbox] %v", err) }, p.Update)
+		toolchainDir, err = provision.SyncWithStatus(selectedAgentID, false, decide, func(err error) { p.Logf("%s", session.WarnLine(stderrTTY, "%v", err)) }, p.Update)
 		if err != nil {
 			return fail(1, "%v", err)
 		}
@@ -244,7 +245,7 @@ func launch(args []string, shell bool) int {
 			return fail(1, "failed to prepare agent %q: %v", selectedAgentID, err)
 		}
 		for _, w := range prepared.Warnings {
-			p.Logf("[agentbox] warning: %s", w)
+			p.Logf("%s", session.WarnLine(stderrTTY, "%s", w))
 		}
 
 		// Inject global sandbox boundary rules into isolated host agent config dir (never into /workspace)
@@ -369,6 +370,8 @@ func launch(args []string, shell bool) int {
 		}
 	}()
 
+	preEscapes, preEscapeErr := eng.VerifyWorkspaceSymlinks(resolvedDir)
+
 	if err := drv.Start(); err != nil {
 		cleanupTTY()
 		return fail(1, "failed to start VM: %v", err)
@@ -378,16 +381,21 @@ func launch(args []string, shell bool) int {
 	finishProgress() // covers commands that exit without writing any output
 	cleanupTTY()
 
-	// Post-session symlink escape verification on /workspace
-	if escapes, err := eng.VerifyWorkspaceSymlinks(resolvedDir); err == nil && len(escapes) > 0 {
-		fmt.Fprintf(os.Stderr, "\n[AgentBox Security Warning] Detected %d symlink(s) in /workspace resolving outside the workspace boundary:\n", len(escapes))
-		for _, esc := range escapes {
-			fmt.Fprintf(os.Stderr, "  - %s\n", esc)
+	// Post-session symlink escape verification on /workspace (new or modified symlinks only)
+	if escapes, err := eng.VerifyWorkspaceSymlinks(resolvedDir); err == nil {
+		if preEscapeErr == nil {
+			escapes = hardening.DiffSymlinks(preEscapes, escapes)
+		}
+		if len(escapes) > 0 {
+			fmt.Fprintf(os.Stderr, "\n%s\n", session.WarnLine(stderrTTY, "Detected %d new or modified symlink(s) in /workspace resolving outside the workspace boundary:", len(escapes)))
+			for _, esc := range escapes {
+				fmt.Fprintf(os.Stderr, "  - %s\n", esc)
+			}
 		}
 	}
 
 	if waitErr != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox] VM execution error: %v\n", waitErr)
+		fmt.Fprintln(os.Stderr, session.ErrorLine(stderrTTY, "VM execution error: %v", waitErr))
 		return exitCode
 	}
 
