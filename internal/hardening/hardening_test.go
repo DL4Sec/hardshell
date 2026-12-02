@@ -293,4 +293,24 @@ func TestVerifyWorkspaceSymlinks(t *testing.T) {
 	if len(escapes) != 2 {
 		t.Fatalf("expected 2 escaping symlinks, got %d: %v", len(escapes), escapes)
 	}
+
+	// Pre-existing unchanged symlinks are filtered out; new or modified targets are reported.
+	before := append([]string(nil), escapes...)
+	if err := os.Remove(filepath.Join(workDir, "escape_abs")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/shadow", filepath.Join(workDir, "escape_abs")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/tmp/new_escape", filepath.Join(workDir, "new_escape")); err != nil {
+		t.Fatal(err)
+	}
+	after, err := eng.VerifyWorkspaceSymlinks(workDir)
+	if err != nil {
+		t.Fatalf("VerifyWorkspaceSymlinks(after): %v", err)
+	}
+	diff := DiffSymlinks(before, after)
+	if len(diff) != 2 {
+		t.Fatalf("expected 2 new/modified escaping symlinks, got %d: %v", len(diff), diff)
+	}
 }

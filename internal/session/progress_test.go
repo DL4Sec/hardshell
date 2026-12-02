@@ -20,9 +20,9 @@ func TestProgressNonTTY(t *testing.T) {
 		t.Fatalf("non-TTY output must not contain ANSI escapes: %q", out)
 	}
 	for _, want := range []string{
-		"[agentbox] Checking guest image...\n",
-		"[agentbox] Booting micro-VM...\n",
-		"[agentbox] Booting micro-VM failed after ",
+		"• Checking guest image...\n",
+		"• Booting micro-VM...\n",
+		"✗ Booting micro-VM failed after ",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in %q", want, out)

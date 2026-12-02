@@ -143,7 +143,7 @@ func maintenance(args []string) int {
 		}
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "[agentbox]", err)
+		fmt.Fprintln(os.Stderr, session.ErrorLine(session.IsTerminal(int(os.Stderr.Fd())), "%v", err))
 		return 1
 	}
 	return 0
