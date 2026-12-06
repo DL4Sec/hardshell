@@ -19,6 +19,8 @@ The assets at stake are the host OS and files outside the project, the project a
 
 ## Architecture and session lifecycle
 
+The Python guest builder stages the kernel, initramfs, and host-matched toolchain together in the host image cache. After validation it publishes a generation by atomically replacing the cache's `current` symlink. A source launch reads that pointer once and uses the resulting directory for all assets. The builder retains previous generations for active and starting VMs. Older flat cache and checkout layouts remain readable when there is no published cache generation.
+
 Noninteractive stdin uses a framed byte stream over the console. The guest advertises support on the control channel, then closes the child process's stdin when it receives the EOF frame. Interactive sessions and older guest images use the raw console stream.
 
 Guest init reports normal process exit codes directly and encodes signal terminations as `128 + signal number` on the control channel.

@@ -18,6 +18,9 @@ func findTestAssets(t *testing.T) ImageAssets {
 	var candidates []ImageAssets
 	if home, err := os.UserHomeDir(); err == nil {
 		cacheDir := filepath.Join(home, ".cache", "hardshell", "images")
+		if current, err := filepath.EvalSymlinks(filepath.Join(cacheDir, "current")); err == nil {
+			cacheDir = current
+		}
 		candidates = append(candidates, ImageAssets{
 			KernelPath: filepath.Join(cacheDir, "vmlinuz"),
 			InitrdPath: filepath.Join(cacheDir, "initramfs.cpio.gz"),

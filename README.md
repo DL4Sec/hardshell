@@ -58,6 +58,8 @@ make build
 ./bin/hardshell --codex
 ```
 
+The Python guest builder stores source-built files under `~/.cache/hardshell/images/builds`. A successful `make guest` switches all guest files together. Earlier builds remain available to running sessions until you run `make clean`.
+
 ### Common Commands
 
 ```bash

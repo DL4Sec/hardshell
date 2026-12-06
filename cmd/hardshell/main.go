@@ -444,32 +444,23 @@ func resolveWorkspaceDir(dirFlag string) (string, error) {
 }
 
 func resolveImageAssets(kernelOverride, initrdOverride string) (driver.ImageAssets, string, error) {
-	type candidate struct {
-		assets       driver.ImageAssets
-		toolchainDir string
-	}
-	var candidates []candidate
+	var candidates []string
 	if home, err := os.UserHomeDir(); err == nil {
 		cacheDir := filepath.Join(home, ".cache", "hardshell", "images")
-		candidates = append(candidates, candidate{
-			assets: driver.ImageAssets{
-				KernelPath: filepath.Join(cacheDir, "vmlinuz"),
-				InitrdPath: filepath.Join(cacheDir, "initramfs.cpio.gz"),
-			},
-			toolchainDir: filepath.Join(cacheDir, "toolchain"),
-		})
+		build, err := resolveSourceBuild(cacheDir)
+		if err != nil {
+			if fileExists(kernelOverride) && fileExists(initrdOverride) {
+				return driver.ImageAssets{KernelPath: kernelOverride, InitrdPath: initrdOverride}, "", nil
+			}
+			return driver.ImageAssets{}, "", err
+		}
+		candidates = append(candidates, build)
 	}
-	candidates = append(candidates, candidate{
-		assets: driver.ImageAssets{
-			KernelPath: filepath.Join("guest", "out", "vmlinuz"),
-			InitrdPath: filepath.Join("guest", "out", "initramfs.cpio.gz"),
-		},
-		toolchainDir: filepath.Join("guest", "out", "toolchain"),
-	})
+	candidates = append(candidates, filepath.Join("guest", "out"))
 
-	for _, c := range candidates {
-		kPath := c.assets.KernelPath
-		iPath := c.assets.InitrdPath
+	for _, root := range candidates {
+		kPath := filepath.Join(root, "vmlinuz")
+		iPath := filepath.Join(root, "initramfs.cpio.gz")
 		if kernelOverride != "" {
 			kPath = kernelOverride
 		}
@@ -478,7 +469,7 @@ func resolveImageAssets(kernelOverride, initrdOverride string) (driver.ImageAsse
 		}
 		if fileExists(kPath) && fileExists(iPath) {
 			tcDir := ""
-			if absTC, err := filepath.Abs(c.toolchainDir); err == nil && dirExists(absTC) {
+			if absTC, err := filepath.Abs(filepath.Join(root, "toolchain")); err == nil && dirExists(absTC) {
 				tcDir = absTC
 			}
 			return driver.ImageAssets{
@@ -488,14 +479,32 @@ func resolveImageAssets(kernelOverride, initrdOverride string) (driver.ImageAsse
 		}
 	}
 
-	if kernelOverride != "" && initrdOverride != "" && fileExists(kernelOverride) && fileExists(initrdOverride) {
-		return driver.ImageAssets{
-			KernelPath: kernelOverride,
-			InitrdPath: initrdOverride,
-		}, "", nil
-	}
-
 	return driver.ImageAssets{}, "", fmt.Errorf("guest kernel/initramfs not found; run `make guest` first")
+}
+
+// Resolve the cache pointer once so all three assets come from one generation,
+// even if a concurrent build publishes a new generation during launch.
+func resolveSourceBuild(cacheDir string) (string, error) {
+	target, err := os.Readlink(filepath.Join(cacheDir, "current"))
+	if os.IsNotExist(err) {
+		return cacheDir, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read source guest build pointer: %w", err)
+	}
+	if filepath.Dir(target) != "builds" || !strings.HasPrefix(filepath.Base(target), "build-") {
+		return "", fmt.Errorf("invalid source guest build pointer %q; run `make guest`", target)
+	}
+	root, err := filepath.Abs(filepath.Join(cacheDir, target))
+	if err != nil {
+		return "", err
+	}
+	if !fileExists(filepath.Join(root, "vmlinuz")) ||
+		!fileExists(filepath.Join(root, "initramfs.cpio.gz")) ||
+		!dirExists(filepath.Join(root, "toolchain", "bin")) {
+		return "", fmt.Errorf("incomplete source guest build %q; run `make guest`", root)
+	}
+	return root, nil
 }
 
 func fileExists(path string) bool {
