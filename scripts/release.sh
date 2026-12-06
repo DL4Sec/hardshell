@@ -14,18 +14,21 @@ tag=$1
 
 cd "$(dirname "$0")/.."
 digest() { shasum -a 256 "$1" | awk '{print $1}'; }
+assets_to_publish=(hardshell-darwin-arm64 vmlinuz initramfs.cpio.gz install.sh
+    LICENSE alpine-packages.tsv alpine-sources.tar.gz)
 
 package_release() {
     local base=guest/out/base out=bin/release pkg flags
     mkdir -p "$out"
-    cp "$base/vmlinuz" "$base/initramfs.cpio.gz" "$out/"
+    cp "$base/vmlinuz" "$base/initramfs.cpio.gz" "$base/alpine-packages.tsv" LICENSE "$out/"
+    python3 guest/alpine_sources.py "$out/alpine-packages.tsv" "$out/alpine-sources.tar.gz"
     pkg=github.com/dl4sec/hardshell/internal/release
     flags="-X $pkg.Version=$tag -X $pkg.BaseTag=$tag"
     flags+=" -X $pkg.KernelSHA=$(digest "$out/vmlinuz") -X $pkg.InitrdSHA=$(digest "$out/initramfs.cpio.gz")"
     MACOSX_DEPLOYMENT_TARGET=13.0 go build -trimpath -ldflags "$flags" -o "$out/hardshell-darwin-arm64" ./cmd/hardshell
     codesign --entitlements entitlements.plist --force -s - "$out/hardshell-darwin-arm64"
     sed -e "s/@RELEASE_TAG@/$tag/g" -e "s/@CLI_SHA256@/$(digest "$out/hardshell-darwin-arm64")/g" scripts/install.sh > "$out/install.sh"
-    (cd "$out" && shasum -a 256 hardshell-darwin-arm64 vmlinuz initramfs.cpio.gz install.sh > SHA256SUMS)
+    (cd "$out" && shasum -a 256 "${assets_to_publish[@]}" > SHA256SUMS)
 }
 
 if "$package_only"; then
@@ -70,7 +73,8 @@ fi
 
 cd "$assets"
 gh release create "$tag" --repo "$repo" --verify-tag --draft --generate-notes \
-    SHA256SUMS install.sh hardshell-darwin-arm64 vmlinuz initramfs.cpio.gz
+    --notes "The guest package inventory is in alpine-packages.tsv. Exact Alpine build recipes, source files, and their license texts are in alpine-sources.tar.gz." \
+    SHA256SUMS "${assets_to_publish[@]}"
 gh release download "$tag" --repo "$repo" --dir "$work/download"
 cmp SHA256SUMS "$work/download/SHA256SUMS"
 (cd "$work/download" && shasum -a 256 -c SHA256SUMS)

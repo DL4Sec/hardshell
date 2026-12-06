@@ -18,7 +18,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-ALPINE_BRANCH="v3.21"
+ALPINE_BRANCH="v3.25"
 ALPINE_MIRROR="https://dl-cdn.alpinelinux.org/alpine/${ALPINE_BRANCH}"
 
 HOST_ARCH="$(uname -m)"
@@ -39,6 +39,9 @@ esac
 
 echo "[build_alpine] Targeting Alpine ${ALPINE_BRANCH} (${ALPINE_ARCH}, GOARCH=${GO_ARCH})"
 mkdir -p "${OUT_DIR}"
+if "${BASE_ONLY}"; then
+	rm -f "${OUT_DIR}/alpine-packages.tsv"
+fi
 
 # 1. Resolve and download alpine-minirootfs with SHA-256 verification
 RELEASES_YAML="${WORK_DIR}/latest-releases.yaml"
@@ -67,6 +70,28 @@ resolve_apk_version() {
 	local index_file="$1"
 	local pkg_name="$2"
 	awk -v pkg="P:${pkg_name}" '$0 == pkg {flag=1; next} flag && /^V:/ {sub(/^V:/, ""); print; exit} /^$/ {flag=0}' "${index_file}"
+}
+
+record_packages() {
+	local repo="$1"
+	awk -v repo="$repo" '
+		BEGIN { RS=""; FS="\n"; OFS="\t" }
+		{
+			delete field
+			for (i=1; i<=NF; i++) field[substr($i, 1, 1)]=substr($i, 3)
+			if (field["P"] && field["V"] && field["L"] && field["o"] && field["c"])
+				print repo, field["P"], field["V"], field["L"], field["o"], field["c"]
+			else
+				exit 1
+		}
+	' >> "${WORK_DIR}/packages.tsv"
+}
+
+record_index_package() {
+	local repo="$1" index="$2" pkg="$3"
+	awk -v pkg="P:$pkg" 'BEGIN {RS=""; FS="\n"}
+		{for (i=1; i<=NF; i++) if ($i==pkg) {print; found=1; exit}}
+		END {if (!found) exit 1}' "$index" | record_packages "$repo"
 }
 
 LINUX_VIRT_VER="$(resolve_apk_version "${APKINDEX_MAIN}" "linux-virt")"
@@ -114,6 +139,10 @@ fi
 ROOTFS_DIR="${WORK_DIR}/rootfs"
 mkdir -p "${ROOTFS_DIR}"
 tar -xzf "${WORK_DIR}/${MINIROOTFS_FILE}" -C "${ROOTFS_DIR}"
+if "${BASE_ONLY}"; then
+	record_packages main < "${ROOTFS_DIR}/lib/apk/db/installed"
+	record_index_package main "${APKINDEX_MAIN}" linux-virt
+fi
 
 install_apk_into_rootfs() {
 	local repo="$1"
@@ -122,6 +151,10 @@ install_apk_into_rootfs() {
 	local ver
 	ver="$(resolve_apk_version "${index_file}" "${pkg}")"
 	if [[ -z "${ver}" ]]; then
+		if "${BASE_ONLY}"; then
+			echo "[build_alpine] Required release package ${pkg} missing from ${repo}" >&2
+			return 1
+		fi
 		echo "[build_alpine] Warning: could not resolve ${pkg} in ${repo}" >&2
 		return 0
 	fi
@@ -129,6 +162,9 @@ install_apk_into_rootfs() {
 	echo "[build_alpine] Installing Alpine package ${apk_file}..."
 	curl -fsSL "${ALPINE_MIRROR}/${repo}/${ALPINE_ARCH}/${apk_file}" -o "${WORK_DIR}/${apk_file}"
 	tar -xzf "${WORK_DIR}/${apk_file}" -C "${ROOTFS_DIR}" 2>/dev/null || true
+	if "${BASE_ONLY}"; then
+		record_index_package "$repo" "$index_file" "$pkg"
+	fi
 	rm -f "${ROOTFS_DIR}/.PKGINFO" "${ROOTFS_DIR}/.SIGN."* "${ROOTFS_DIR}/.post-install" "${ROOTFS_DIR}/.pre-install" "${ROOTFS_DIR}/.trigger"
 }
 
@@ -225,7 +261,14 @@ echo "[build_alpine] Packaging initramfs.cpio.gz..."
 	find . -print0 | cpio --null -o -H newc -R 0:0 2>/dev/null | gzip -1 > "${OUT_DIR}/initramfs.cpio.gz"
 )
 
-if "${BASE_ONLY}"; then exit 0; fi
+if "${BASE_ONLY}"; then
+	{
+		printf '# Alpine %s %s %s\n' "${ALPINE_BRANCH}" "${ALPINE_ARCH}" "${MINIROOTFS_FILE}"
+		printf 'repository\tpackage\tversion\tlicense\torigin\tcommit\n'
+		LC_ALL=C sort -u "${WORK_DIR}/packages.tsv"
+	} > "${OUT_DIR}/alpine-packages.tsv"
+	exit 0
+fi
 
 # 8. Populate ~/.cache/hardshell/images
 cp "${OUT_DIR}/vmlinuz" "${CACHE_DIR}/vmlinuz"

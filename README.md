@@ -162,6 +162,7 @@ Usage:
 
 To publish from an Apple Silicon Mac, install the supported host agents and sign in with `gh auth login` using an account with release access.
 From a clean checkout matching GitHub’s current `main`, run `./scripts/release.sh vX.Y.Z` to build, test in a VM, verify the uploaded assets, and publish.
+The release includes the HardShell license, the exact Alpine package inventory in `alpine-packages.tsv`, and the corresponding Alpine recipes and source files in `alpine-sources.tar.gz`.
 
 - **System Architecture & Threat Model:** [`docs/design.md`](docs/design.md)
 - **Development Roadmap:** [`docs/roadmap.md`](docs/roadmap.md)
