@@ -1,7 +1,7 @@
 package session
 
 import (
-	"github.com/dl4sec/agentbox/internal/config"
+	"github.com/dl4sec/hardshell/internal/config"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,6 +53,6 @@ func TestInjectGlobalAgentRulesIdempotentAndPreservesUserContent(t *testing.T) {
 		t.Fatalf("expected user notes to be preserved, got:\n%s", str2)
 	}
 	if strings.Count(str2, ruleBlockBegin) != 1 {
-		t.Fatalf("expected exactly 1 AGENTBOX block, got %d", strings.Count(str2, ruleBlockBegin))
+		t.Fatalf("expected exactly 1 HARDSHELL block, got %d", strings.Count(str2, ruleBlockBegin))
 	}
 }

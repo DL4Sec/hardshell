@@ -9,16 +9,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dl4sec/agentbox/internal/agent"
-	"github.com/dl4sec/agentbox/internal/driver"
+	"github.com/dl4sec/hardshell/internal/agent"
+	"github.com/dl4sec/hardshell/internal/driver"
 )
 
 // Run explicitly on a Mac with the supported host agents and a built release base.
 // The VM receives no credentials, writable project, or network device.
 func TestProvisionedAgentVersionsInGuest(t *testing.T) {
-	base := os.Getenv("AGENTBOX_TEST_RELEASE_BASE")
+	base := os.Getenv("HARDSHELL_TEST_RELEASE_BASE")
 	if base == "" {
-		t.Skip("set AGENTBOX_TEST_RELEASE_BASE to exercise installed agents in the release guest")
+		t.Skip("set HARDSHELL_TEST_RELEASE_BASE to exercise installed agents in the release guest")
 	}
 	registry, err := agent.LoadDefaultRegistry()
 	if err != nil {
@@ -35,9 +35,9 @@ func TestProvisionedAgentVersionsInGuest(t *testing.T) {
 				t.Fatal(err)
 			}
 			version := filepath.Base(filepath.Dir(dir))
-			mounts := []driver.MountSpec{{Tag: "agentbox_toolchain", HostPath: dir, GuestPath: "/opt/agentbox", ReadOnly: true}}
+			mounts := []driver.MountSpec{{Tag: "hardshell_toolchain", HostPath: dir, GuestPath: "/opt/hardshell", ReadOnly: true}}
 			assets := driver.ImageAssets{KernelPath: filepath.Join(base, "vmlinuz"), InitrdPath: filepath.Join(base, "initramfs.cpio.gz")}
-			spec := driver.GuestBootSpec{AgentBinary: "/opt/agentbox/bin/" + profile.Binary, AgentArgs: []string{"--version"}, WorkDir: "/tmp", Mounts: mounts}
+			spec := driver.GuestBootSpec{AgentBinary: "/opt/hardshell/bin/" + profile.Binary, AgentArgs: []string{"--version"}, WorkDir: "/tmp", Mounts: mounts}
 			vm, err := driver.NewDriver()
 			if err != nil {
 				t.Fatal(err)

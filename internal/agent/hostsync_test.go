@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dl4sec/agentbox/internal/driver"
+	"github.com/dl4sec/hardshell/internal/driver"
 )
 
 // stubHostCredentials replaces the platform reader for the duration of a test,
@@ -76,7 +76,7 @@ func newClaudeFixture(t *testing.T) claudeFixture {
 		return "", false
 	}
 	f.guestDir = filepath.Join(f.configRoot, "agents", "claude", "claude")
-	f.guestState = filepath.Join(f.guestDir, ".agentbox-state", ".claude.json")
+	f.guestState = filepath.Join(f.guestDir, ".hardshell-state", ".claude.json")
 	return f
 }
 
@@ -681,13 +681,13 @@ func TestHostSyncCorruptFiles(t *testing.T) {
 
 func TestGuestToHostPath(t *testing.T) {
 	mounts := []driver.MountSpec{{HostPath: "/h/claude", GuestPath: "/root/.claude"}}
-	history := map[string]string{"/root/.claude.json": "/h/claude/.agentbox-state/.claude.json"}
+	history := map[string]string{"/root/.claude.json": "/h/claude/.hardshell-state/.claude.json"}
 
 	cases := []struct {
 		guest, want string
 		wantErr     bool
 	}{
-		{"~/.claude.json", "/h/claude/.agentbox-state/.claude.json", false},
+		{"~/.claude.json", "/h/claude/.hardshell-state/.claude.json", false},
 		{"~/.claude/settings.json", "/h/claude/settings.json", false},
 		{"~/.claude/sub/../.credentials.json", "/h/claude/.credentials.json", false},
 		{"~/.claude", "", true},

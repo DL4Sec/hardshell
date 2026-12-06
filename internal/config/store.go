@@ -31,7 +31,7 @@ func locked(path string, fn func() error) error {
 }
 
 func publish(path string, data []byte, create bool) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".agentbox-config-*")
+	f, err := os.CreateTemp(filepath.Dir(path), ".hardshell-config-*")
 	if err != nil {
 		return err
 	}

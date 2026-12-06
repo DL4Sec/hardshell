@@ -19,7 +19,7 @@ const fixtureTag = "v1.2.3"
 func TestMain(m *testing.M) {
 	// The signed test executable doubles as a staged release artifact.
 	if len(os.Args) == 2 && os.Args[1] == "version" {
-		fmt.Println("agentbox " + fixtureTag)
+		fmt.Println("hardshell " + fixtureTag)
 		return
 	}
 	os.Exit(m.Run())
@@ -57,7 +57,7 @@ func TestInstallVerifiedUpdate(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(body), Header: make(http.Header)}, nil
 	})
 	root := t.TempDir()
-	link := filepath.Join(t.TempDir(), "agentbox")
+	link := filepath.Join(t.TempDir(), "hardshell")
 	if err := os.Symlink("previous", link); err != nil {
 		t.Fatal(err)
 	}

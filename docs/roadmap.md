@@ -1,4 +1,4 @@
-# AgentBox product roadmap
+# HardShell product roadmap
 
 ## Phase 1: Micro-VM boot and command execution
 
@@ -43,7 +43,7 @@
 
 ## Phase 5: Installation and updates without local builds
 
-**Goal:** Install, launch, and update AgentBox without building the guest locally.
+**Goal:** Install, launch, and update HardShell without building the guest locally.
 
 - [ ] Distribute verified guest images and obtain them automatically on first use.
 - [x] Install every detected supported agent and offer to match changed host versions at launch.
@@ -52,7 +52,7 @@
 
 ## Phase 6: Workspace management
 
-**Goal:** Define how AgentBox manages and secures workspaces.
+**Goal:** Define how HardShell manages and secures workspaces.
 
 - [ ] Support workspace-specific configuration.
 - [ ] Keep agent history scoped to the relevant workspace.
@@ -76,7 +76,7 @@
 
 ## Phase 9: Additional host platforms
 
-**Goal:** Run AgentBox on Linux and Windows as well as macOS.
+**Goal:** Run HardShell on Linux and Windows as well as macOS.
 
 - [ ] Support Linux hosts.
 - [ ] Support Windows hosts.

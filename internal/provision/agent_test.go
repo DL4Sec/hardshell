@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dl4sec/agentbox/internal/agent"
+	"github.com/dl4sec/hardshell/internal/agent"
 )
 
 func TestRegistryDrivenExtraction(t *testing.T) {

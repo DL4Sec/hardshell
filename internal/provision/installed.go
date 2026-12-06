@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dl4sec/agentbox/internal/agent"
+	"github.com/dl4sec/hardshell/internal/agent"
 )
 
 // DecideVersion returns whether to install the detected version. An empty

@@ -16,7 +16,7 @@ const securityItemNotFound = 44
 // readHostCredentialsPlatform reads the host login from the macOS Keychain via
 // /usr/bin/security, falling back to the credentials file. Shelling out (rather
 // than linking Security.framework through cgo) keeps any "Always Allow" grant
-// bound to Apple's signed `security` binary, which survives agentbox rebuilds.
+// bound to Apple's signed `security` binary, which survives hardshell rebuilds.
 func readHostCredentialsPlatform(spec HostCredentials, hostHome string) ([]byte, error) {
 	if spec.KeychainService != "" {
 		cmd := exec.Command("/usr/bin/security", "find-generic-password", "-s", spec.KeychainService, "-w")

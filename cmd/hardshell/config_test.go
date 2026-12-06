@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/dl4sec/agentbox/internal/config"
+	"github.com/dl4sec/hardshell/internal/config"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,7 +20,7 @@ func TestConfigWorkflowAndAgentPreview(t *testing.T) {
 	cmd("profile", "add", "work", "--from", "agent-only")
 	cmd("profile", "set", "work", "memory_mb", "4096")
 	cmd("profile", "default", "work")
-	p := config.FilePath(filepath.Join(home, ".config", "agentbox"))
+	p := config.FilePath(filepath.Join(home, ".config", "hardshell"))
 	cmd("set", "--global", "hardening.allowed_domains", "[]")
 	for _, agent := range []string{"", "claude", "opencode"} {
 		r, err := resolveConfig(p, "", agent)
@@ -34,7 +34,7 @@ func TestConfigWorkflowAndAgentPreview(t *testing.T) {
 	for _, content := range []string{"version: 1\noverrides: {network: offline}", "not: [valid YAML"} {
 		dir := t.TempDir()
 		t.Chdir(dir)
-		if err := os.WriteFile(filepath.Join(dir, ".agentbox.yaml"), []byte(content), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, ".hardshell.yaml"), []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
 		r, err := resolveConfig(p, "", "claude")

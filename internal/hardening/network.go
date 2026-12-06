@@ -14,13 +14,13 @@ import (
 
 const (
 	// BlockReasonHeader is returned on HTTP 403 responses when an egress domain is blocked.
-	BlockReasonHeader = "X-AgentBox-Block-Reason"
+	BlockReasonHeader = "X-HardShell-Block-Reason"
 	// BlockReasonValue is the standard reason value surfaced to coding agents.
 	BlockReasonValue = "Egress domain untrusted"
 	// BlockReasonPolicyValue is surfaced when a domain matches the egress denylist.
 	BlockReasonPolicyValue = "Egress domain blocked by policy"
 	// GatewayPlaceholderHost is substituted by /init with the discovered vmnet gateway IP.
-	GatewayPlaceholderHost = "host.agentbox.internal"
+	GatewayPlaceholderHost = "host.hardshell.internal"
 )
 
 // StartEgressProxy enforces the resolved policy without supplying implicit grants.
@@ -168,7 +168,7 @@ func writeBlockedResponse(w http.ResponseWriter, host, reason string) {
 	w.Header().Set(BlockReasonHeader, reason)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
-	_, _ = fmt.Fprintf(w, "[AgentBox] Egress to domain %q is blocked by security policy (%s: %s)\n", host, BlockReasonHeader, reason)
+	_, _ = fmt.Fprintf(w, "[HardShell] Egress to domain %q is blocked by security policy (%s: %s)\n", host, BlockReasonHeader, reason)
 }
 
 func extractHostname(hostPort string) string {

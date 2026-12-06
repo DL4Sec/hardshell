@@ -19,13 +19,13 @@ package_release() {
     local base=guest/out/base out=bin/release pkg flags
     mkdir -p "$out"
     cp "$base/vmlinuz" "$base/initramfs.cpio.gz" "$out/"
-    pkg=github.com/dl4sec/agentbox/internal/release
+    pkg=github.com/dl4sec/hardshell/internal/release
     flags="-X $pkg.Version=$tag -X $pkg.BaseTag=$tag"
     flags+=" -X $pkg.KernelSHA=$(digest "$out/vmlinuz") -X $pkg.InitrdSHA=$(digest "$out/initramfs.cpio.gz")"
-    MACOSX_DEPLOYMENT_TARGET=13.0 go build -trimpath -ldflags "$flags" -o "$out/agentbox-darwin-arm64" ./cmd/agentbox
-    codesign --entitlements entitlements.plist --force -s - "$out/agentbox-darwin-arm64"
-    sed -e "s/@RELEASE_TAG@/$tag/g" -e "s/@CLI_SHA256@/$(digest "$out/agentbox-darwin-arm64")/g" scripts/install.sh > "$out/install.sh"
-    (cd "$out" && shasum -a 256 agentbox-darwin-arm64 vmlinuz initramfs.cpio.gz install.sh > SHA256SUMS)
+    MACOSX_DEPLOYMENT_TARGET=13.0 go build -trimpath -ldflags "$flags" -o "$out/hardshell-darwin-arm64" ./cmd/hardshell
+    codesign --entitlements entitlements.plist --force -s - "$out/hardshell-darwin-arm64"
+    sed -e "s/@RELEASE_TAG@/$tag/g" -e "s/@CLI_SHA256@/$(digest "$out/hardshell-darwin-arm64")/g" scripts/install.sh > "$out/install.sh"
+    (cd "$out" && shasum -a 256 hardshell-darwin-arm64 vmlinuz initramfs.cpio.gz install.sh > SHA256SUMS)
 }
 
 if "$package_only"; then
@@ -33,7 +33,7 @@ if "$package_only"; then
     exit 0
 fi
 
-repo=DL4Sec/agentbox
+repo=DL4Sec/hardshell
 commit=$(git rev-parse HEAD)
 [[ -z "$(git status --porcelain --untracked-files=all)" ]] || die "commit and push your working tree to GitHub main first"
 check_main() {
@@ -50,12 +50,12 @@ mkdir "$work/src" "$work/install" "$work/project" "$work/download"
 git archive "$commit" | tar -x -C "$work/src"
 cd "$work/src"
 make guest-base
-AGENTBOX_TEST_RELEASE_BASE="$PWD/guest/out/base" make test
+HARDSHELL_TEST_RELEASE_BASE="$PWD/guest/out/base" make test
 package_release
 assets="$PWD/bin/release"
 (cd "$assets" && shasum -a 256 -c SHA256SUMS)
 env HOME="$work/install" /bin/sh "$assets/install.sh" --from-dir "$assets"
-env HOME="$work/install" "$work/install/.local/bin/agentbox" run --dir "$work/project" \
+env HOME="$work/install" "$work/install/.local/bin/hardshell" run --dir "$work/project" \
     --profile strict --kernel "$assets/vmlinuz" --initrd "$assets/initramfs.cpio.gz" -- /bin/true
 
 check_main
@@ -70,7 +70,7 @@ fi
 
 cd "$assets"
 gh release create "$tag" --repo "$repo" --verify-tag --draft --generate-notes \
-    SHA256SUMS install.sh agentbox-darwin-arm64 vmlinuz initramfs.cpio.gz
+    SHA256SUMS install.sh hardshell-darwin-arm64 vmlinuz initramfs.cpio.gz
 gh release download "$tag" --repo "$repo" --dir "$work/download"
 cmp SHA256SUMS "$work/download/SHA256SUMS"
 (cd "$work/download" && shasum -a 256 -c SHA256SUMS)

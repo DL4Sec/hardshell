@@ -111,7 +111,7 @@ func TestProgressUpdateAndWithPaused(t *testing.T) {
 func TestProgressUpdateResetsTimerPerPhase(t *testing.T) {
 	var buf bytes.Buffer
 	p := NewProgress(&buf, true, false)
-	p.Step("Initializing AgentBox")
+	p.Step("Initializing HardShell")
 	p.mu.Lock()
 	p.start = time.Now().Add(-2 * time.Second)
 	p.totalStart = p.start
@@ -134,7 +134,7 @@ func TestProgressUpdateResetsTimerPerPhase(t *testing.T) {
 		t.Fatalf("expected step timer preserved within same phase, got %v", duringSamePhase)
 	}
 
-	p.Complete("Initialized AgentBox")
+	p.Complete("Initialized HardShell")
 	p.Finish()
 	if !strings.Contains(buf.String(), "2.") {
 		t.Fatalf("expected total time (~2s) in Complete output: %q", buf.String())

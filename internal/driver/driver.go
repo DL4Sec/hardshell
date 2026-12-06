@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const KernelSpecParam = "agentbox.spec"
+const KernelSpecParam = "hardshell.spec"
 
 // Control channel (hvc1) protocol, guest -> host:
 //   - "STATUS <token>\n": boot milestone reported by guest /init
@@ -113,7 +113,7 @@ type VMResources struct {
 	MemoryMiB uint64
 }
 
-// MinMemoryMiB is the AgentBox memory floor: the rootfs is an in-RAM initramfs
+// MinMemoryMiB is the HardShell memory floor: the rootfs is an in-RAM initramfs
 // and agents are Node-based.
 const MinMemoryMiB uint64 = 512
 

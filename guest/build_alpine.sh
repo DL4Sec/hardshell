@@ -10,8 +10,8 @@ case "${1:-}" in
   "") ;;
   *) echo "usage: $0 [--base-only OUT_DIR]" >&2; exit 2 ;;
 esac
-CACHE_DIR="${HOME}/.cache/agentbox/images"
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agentbox-alpine-build.XXXXXX")"
+CACHE_DIR="${HOME}/.cache/hardshell/images"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hardshell-alpine-build.XXXXXX")"
 
 cleanup() {
 	rm -rf "${WORK_DIR}"
@@ -192,8 +192,8 @@ with open(sys.argv[1]) as registry:
 PYREG
 	mkdir -p "${WORK_DIR}/agents/bin"
 	while IFS=$'\t' read -r agent binary files; do
-		if command -v "${binary}" >/dev/null 2>&1 || [[ ",${AGENTBOX_FORCE_AGENTS:-}," == *",${agent},"* ]]; then
-			package_dir="$(cd "${REPO_ROOT}" && go run ./cmd/agentbox provision-agent "${agent}")"
+		if command -v "${binary}" >/dev/null 2>&1 || [[ ",${HARDSHELL_FORCE_AGENTS:-}," == *",${agent},"* ]]; then
+			package_dir="$(cd "${REPO_ROOT}" && go run ./cmd/hardshell provision-agent "${agent}")"
 			cp "${package_dir}/bin/"* "${WORK_DIR}/agents/bin/"
 		fi
 	done < "${WORK_DIR}/agents.tsv"
@@ -216,7 +216,7 @@ echo "[build_alpine] Compiling static Linux /init (${GO_ARCH})..."
 	CGO_ENABLED=0 GOOS=linux GOARCH="${GO_ARCH}" go build -trimpath -ldflags="-s -w" -o "${ROOTFS_DIR}/init" ./guest/init
 )
 chmod 0755 "${ROOTFS_DIR}/init"
-mkdir -p "${ROOTFS_DIR}/workspace" "${ROOTFS_DIR}/opt/agentbox" "${ROOTFS_DIR}/proc" "${ROOTFS_DIR}/sys" "${ROOTFS_DIR}/dev" "${ROOTFS_DIR}/dev/pts" "${ROOTFS_DIR}/tmp" "${ROOTFS_DIR}/root"
+mkdir -p "${ROOTFS_DIR}/workspace" "${ROOTFS_DIR}/opt/hardshell" "${ROOTFS_DIR}/proc" "${ROOTFS_DIR}/sys" "${ROOTFS_DIR}/dev" "${ROOTFS_DIR}/dev/pts" "${ROOTFS_DIR}/tmp" "${ROOTFS_DIR}/root"
 
 # 7. Package initramfs.cpio.gz with root:root ownership
 echo "[build_alpine] Packaging initramfs.cpio.gz..."
@@ -227,7 +227,7 @@ echo "[build_alpine] Packaging initramfs.cpio.gz..."
 
 if "${BASE_ONLY}"; then exit 0; fi
 
-# 8. Populate ~/.cache/agentbox/images
+# 8. Populate ~/.cache/hardshell/images
 cp "${OUT_DIR}/vmlinuz" "${CACHE_DIR}/vmlinuz"
 cp "${OUT_DIR}/initramfs.cpio.gz" "${CACHE_DIR}/initramfs.cpio.gz"
 
