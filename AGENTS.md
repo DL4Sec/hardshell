@@ -21,6 +21,10 @@
   - Keep `@README.md` user-facing: setup, supported behavior, and usage. `@docs/design.md` describes the implemented architecture, data contracts, and threat model. Distinguish enforced controls, detection, guidance, and residual risk. A future mitigation in the threat model may have one explicitly unimplemented sentence; do not document proposed systems as current architecture.
   - Check design and README claims against the implementation and relevant tests when changing or reviewing behavior. Correct stale descriptions. If they disagree about a security boundary, public contract, or intended behavior, show the user the claim, the observed behavior, and the decision needed. Ask before changing the contract or accepting the divergence as intended.
 
+## Commit Messages & Pull Requests
+- Use Conventional Commits for commit subjects and pull request titles. Prefer `type(scope): short imperative summary`, such as `feat(release): add a one-line installer`, `fix(driver): handle VM startup failures`, or `docs(readme): clarify installation requirements`.
+- When squash-merging, use the pull request title as the squash commit subject.
+
 ## Coding Guardrails
 - Implement one agreed feature at a time. Discuss new subsystems or architectural boundary changes before proceeding. Record future work by its goal, without prescribing a design that has not been agreed.
 - Keep hypervisor-specific code strictly inside `internal/driver/` with build tags (`//go:build darwin`).
