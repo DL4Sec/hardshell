@@ -379,6 +379,53 @@ VALUES ('cred_1', 'opencode-go', 'API key', '{"type":"key","key":"sk-test-1"}', 
 	}
 }
 
+func TestOpenCodeSQLiteSyncWaitsForGuestMigration(t *testing.T) {
+	hostHome := t.TempDir()
+	hostDB := filepath.Join(hostHome, "host.db")
+	guestDB := filepath.Join(t.TempDir(), "guest.db")
+	const credentialSchema = "CREATE TABLE credential (id TEXT PRIMARY KEY, label TEXT NOT NULL);"
+	const accountSchema = "CREATE TABLE account (id TEXT PRIMARY KEY, label TEXT NOT NULL);"
+	if _, err := runSQLite(hostDB, false, credentialSchema+accountSchema+
+		"INSERT INTO credential VALUES ('cred_1', 'Host credential'); INSERT INTO account VALUES ('acct_1', 'Host account');"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runSQLite(guestDB, false, credentialSchema+
+		"CREATE TABLE session_v2 (id TEXT PRIMARY KEY); INSERT INTO session_v2 VALUES ('guest_session');"); err != nil {
+		t.Fatal(err)
+	}
+	spec := HostCredentials{HostFile: "~/host.db", SQLiteTables: []string{"credential", "account"}}
+	sync := func() []string {
+		return forwardHostCredentials(spec, hostHome, func(string) (string, error) { return guestDB, nil })
+	}
+	check := func(query, want string) {
+		t.Helper()
+		out, err := runSQLite(guestDB, true, query)
+		if err != nil || strings.TrimSpace(out) != want {
+			t.Fatalf("%s: got %q (%v), want %q", query, out, err, want)
+		}
+	}
+
+	for range 2 {
+		if warnings := sync(); len(warnings) != 1 || !strings.Contains(warnings[0], "missing guest tables: account") {
+			t.Fatalf("expected a warning about the missing account table, got %v", warnings)
+		}
+	}
+	check("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='account';", "0")
+	check("SELECT id, label FROM credential;", "cred_1|Host credential")
+
+	// Simulate OpenCode applying its migration before the next HardShell launch.
+	if _, err := runSQLite(guestDB, false, accountSchema); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if warnings := sync(); len(warnings) != 0 {
+			t.Fatalf("unexpected warnings after migration: %v", warnings)
+		}
+	}
+	check("SELECT id, label FROM account;", "acct_1|Host account")
+	check("SELECT id FROM session_v2;", "guest_session")
+}
+
 func TestCodexCredentialsAndTOMLSync(t *testing.T) {
 	reg, err := LoadDefaultRegistry()
 	if err != nil {

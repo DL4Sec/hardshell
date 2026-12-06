@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -84,12 +85,15 @@ func forwardHostCredentials(spec HostCredentials, hostHome string, resolve func(
 		return []string{fmt.Sprintf("cannot forward host credentials: %v", err)}
 	}
 	if len(spec.SQLiteTables) > 0 {
-		err := syncHostSQLiteCredentials(spec, hostHome, target)
+		skipped, err := syncHostSQLiteCredentials(spec, hostHome, target)
 		if errors.Is(err, errHostCredentialsNotFound) {
 			return []string{"host login not found; run /login inside the guest"}
 		}
 		if err != nil {
 			return []string{fmt.Sprintf("cannot read host credentials (%v); run /login inside the guest", err)}
+		}
+		if len(skipped) > 0 {
+			return []string{fmt.Sprintf("skipped host credential sync for missing guest tables: %s; HardShell will retry after OpenCode creates them", strings.Join(skipped, ", "))}
 		}
 		return nil
 	}
@@ -115,27 +119,28 @@ func forwardHostCredentials(spec HostCredentials, hostHome string, resolve func(
 // SQLite database into target. If target does not exist yet, it initializes the
 // schema and migration state from the host database so the guest agent can open
 // and migrate the database without treating it as an uninitialized partial file.
-func syncHostSQLiteCredentialsDefault(spec HostCredentials, hostHome, target string) error {
+// In an existing database, missing tables are left for OpenCode to migrate.
+func syncHostSQLiteCredentialsDefault(spec HostCredentials, hostHome, target string) ([]string, error) {
 	if spec.HostFile == "" {
-		return errHostCredentialsNotFound
+		return nil, errHostCredentialsNotFound
 	}
 	hostDB := expandHostPath(spec.HostFile, hostHome)
 	if _, err := os.Stat(hostDB); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return errHostCredentialsNotFound
+			return nil, errHostCredentialsNotFound
 		}
-		return err
+		return nil, err
 	}
 
 	var existingTables []string
 	totalRows := 0
 	for _, tbl := range spec.SQLiteTables {
 		if !sqliteIdentRe.MatchString(tbl) {
-			return fmt.Errorf("invalid sqlite table %q", tbl)
+			return nil, fmt.Errorf("invalid sqlite table %q", tbl)
 		}
 		out, err := runSQLite(hostDB, true, fmt.Sprintf("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='%s';", tbl))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if strings.TrimSpace(out) != "1" {
 			continue
@@ -143,43 +148,65 @@ func syncHostSQLiteCredentialsDefault(spec HostCredentials, hostHome, target str
 		existingTables = append(existingTables, tbl)
 		cntOut, err := runSQLite(hostDB, true, fmt.Sprintf("SELECT count(*) FROM \"%s\";", tbl))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		n, err := strconv.Atoi(strings.TrimSpace(cntOut))
 		if err != nil {
-			return fmt.Errorf("count rows in %s: %w", tbl, err)
+			return nil, fmt.Errorf("count rows in %s: %w", tbl, err)
 		}
 		totalRows += n
 	}
 	if totalRows == 0 {
-		return errHostCredentialsNotFound
+		return nil, errHostCredentialsNotFound
 	}
 
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-		return err
+		return nil, err
 	}
 
 	guestExists := true
 	if info, err := os.Stat(target); errors.Is(err, os.ErrNotExist) || (err == nil && info.Size() == 0) {
 		guestExists = false
 	} else if err != nil {
-		return err
+		return nil, err
 	}
 
+	var skipped []string
 	if !guestExists {
 		schema, err := runSQLite(hostDB, true, ".schema")
 		if err != nil {
-			return fmt.Errorf("read host db schema: %w", err)
+			return nil, fmt.Errorf("read host db schema: %w", err)
 		}
 		if _, err := runSQLite(target, false, schema); err != nil {
 			_ = os.Remove(target)
-			return fmt.Errorf("init guest db schema: %w", err)
+			return nil, fmt.Errorf("init guest db schema: %w", err)
 		}
 		_ = os.Chmod(target, 0o600)
+	} else {
+		// These names passed the identifier check above.
+		filter := "'" + strings.Join(existingTables, "','") + "'"
+		names, err := runSQLite(target, true, "SELECT name FROM main.sqlite_master WHERE type='table' AND name IN ("+filter+");")
+		if err != nil {
+			return nil, fmt.Errorf("read guest db tables: %w", err)
+		}
+		guestTables := strings.Fields(names)
+		syncTables := existingTables[:0]
+		for _, tbl := range existingTables {
+			if slices.Contains(guestTables, tbl) {
+				syncTables = append(syncTables, tbl)
+			} else {
+				skipped = append(skipped, tbl)
+			}
+		}
+		existingTables = syncTables
+		if len(existingTables) == 0 {
+			return skipped, nil
+		}
 	}
 
 	escapedHostURI := "file:" + strings.ReplaceAll(hostDB, "'", "''") + "?mode=ro"
 	var sql strings.Builder
+	sql.WriteString(".bail on\n")
 	fmt.Fprintf(&sql, "ATTACH DATABASE '%s' AS host_db;\n", escapedHostURI)
 	sql.WriteString("BEGIN;\n")
 	if !guestExists {
@@ -189,17 +216,15 @@ func syncHostSQLiteCredentialsDefault(spec HostCredentials, hostHome, target str
 		}
 	}
 	for _, tbl := range existingTables {
-		// Ensure the table exists in an older guest DB if the host added it in a newer migration.
-		fmt.Fprintf(&sql, "CREATE TABLE IF NOT EXISTS main.\"%s\" AS SELECT * FROM host_db.\"%s\" WHERE 0;\n", tbl, tbl)
 		fmt.Fprintf(&sql, "INSERT OR REPLACE INTO main.\"%s\" SELECT * FROM host_db.\"%s\";\n", tbl, tbl)
 	}
 	sql.WriteString("COMMIT;\n")
 
 	if _, err := runSQLite(target, false, sql.String()); err != nil {
-		return fmt.Errorf("sync guest db credentials: %w", err)
+		return nil, fmt.Errorf("sync guest db credentials: %w", err)
 	}
 	_ = os.Chmod(target, 0o600)
-	return nil
+	return skipped, nil
 }
 
 func runSQLite(dbPath string, readonly bool, script string) (string, error) {
