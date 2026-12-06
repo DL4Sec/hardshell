@@ -225,16 +225,22 @@ func runInit() int {
 		}()
 	}
 
-	if err := cmd.Wait(); err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return exitErr.ExitCode()
-		}
-		fmt.Fprintf(os.Stderr, "[hardshell-init] execution error: %v\n", err)
-		return 1
-	}
+	return commandExitCode(cmd.Wait())
+}
 
-	return 0
+func commandExitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			return 128 + int(status.Signal())
+		}
+		return exitErr.ExitCode()
+	}
+	fmt.Fprintf(os.Stderr, "[hardshell-init] execution error: %v\n", err)
+	return 1
 }
 
 func runInteractivePTY(cmd *exec.Cmd, cols, rows uint16) int {
@@ -248,14 +254,7 @@ func runInteractivePTY(cmd *exec.Cmd, cols, rows uint16) int {
 			return 1
 		}
 		emitStatus(driver.GuestStatusExec)
-		if err := cmd.Wait(); err != nil {
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) {
-				return exitErr.ExitCode()
-			}
-			return 1
-		}
-		return 0
+		return commandExitCode(cmd.Wait())
 	}
 	defer ptmx.Close()
 
@@ -304,14 +303,7 @@ func runInteractivePTY(cmd *exec.Cmd, cols, rows uint16) int {
 	_ = ptmx.Close()
 	<-outDone
 
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return exitErr.ExitCode()
-		}
-		return 1
-	}
-	return 0
+	return commandExitCode(err)
 }
 
 func openPTY() (ptmx *os.File, pts *os.File, err error) {

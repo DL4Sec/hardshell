@@ -21,6 +21,8 @@ The assets at stake are the host OS and files outside the project, the project a
 
 Noninteractive stdin uses a framed byte stream over the console. The guest advertises support on the control channel, then closes the child process's stdin when it receives the EOF frame. Interactive sessions and older guest images use the raw console stream.
 
+Guest init reports normal process exit codes directly and encodes signal terminations as `128 + signal number` on the control channel.
+
 ```text
 macOS host                                      Alpine micro-VM
 Global config + selected agent

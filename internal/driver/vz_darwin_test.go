@@ -5,6 +5,7 @@ package driver
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,15 +39,20 @@ func findTestAssets(t *testing.T) ImageAssets {
 	return ImageAssets{}
 }
 
-func TestVZDriverNoninteractiveStdinEOF(t *testing.T) {
+func releaseTestAssets(t *testing.T) ImageAssets {
+	t.Helper()
 	base := os.Getenv("HARDSHELL_TEST_RELEASE_BASE")
 	if base == "" {
-		t.Skip("set HARDSHELL_TEST_RELEASE_BASE to test stdin with a rebuilt guest")
+		t.Skip("set HARDSHELL_TEST_RELEASE_BASE to test with a rebuilt guest")
 	}
-	assets := ImageAssets{
+	return ImageAssets{
 		KernelPath: filepath.Join(base, "vmlinuz"),
 		InitrdPath: filepath.Join(base, "initramfs.cpio.gz"),
 	}
+}
+
+func TestVZDriverNoninteractiveStdinEOF(t *testing.T) {
+	assets := releaseTestAssets(t)
 	for _, tc := range []struct {
 		name string
 		data []byte
@@ -93,6 +99,49 @@ func TestVZDriverNoninteractiveStdinEOF(t *testing.T) {
 			}
 			if !bytes.Equal(stdout.Bytes(), tc.data) {
 				t.Fatalf("guest returned %d bytes, expected %d matching bytes", stdout.Len(), len(tc.data))
+			}
+		})
+	}
+}
+
+func TestVZDriverGuestSignalExit(t *testing.T) {
+	assets := releaseTestAssets(t)
+	for _, tc := range []struct {
+		name        string
+		script      string
+		interactive bool
+		want        int
+	}{
+		{"raw-SIGTERM", "kill -TERM $$", false, 143},
+		{"raw-SIGKILL", "kill -KILL $$", false, 137},
+		{"pty-SIGTERM", "test -t 0 || exit 99; kill -TERM $$", true, 143},
+		{"normal-exit", "exit 42", false, 42},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			drv, err := NewDriver()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := drv.AttachConsole(strings.NewReader(""), io.Discard, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			spec := GuestBootSpec{
+				AgentBinary: "/bin/sh",
+				AgentArgs:   []string{"-c", tc.script},
+				WorkDir:     "/tmp",
+				Interactive: tc.interactive,
+				Mounts:      []MountSpec{{Tag: "workspace", GuestPath: "/workspace", HostPath: t.TempDir()}},
+			}
+			if err := drv.Init(assets, spec.Mounts, spec, VMResources{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := drv.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer drv.Stop()
+			code, err := drv.Wait()
+			if err != nil || code != tc.want {
+				t.Fatalf("guest exit %d (%v), want %d", code, err, tc.want)
 			}
 		})
 	}
