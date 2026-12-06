@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/dl4sec/hardshell/internal/driver"
 	toml "github.com/pelletier/go-toml/v2"
@@ -79,17 +82,33 @@ func guestToHostPath(guestFile string, mounts []driver.MountSpec, historyHostFil
 // file or SQLite database. Failures are returned as warnings: the guest can
 // still authenticate manually inside the session.
 func forwardHostCredentials(spec HostCredentials, hostHome string, resolve func(string) (string, error)) []string {
+	return forwardHostCredentialsInRoot(nil, "", spec, hostHome, resolve)
+}
+
+func forwardHostCredentialsInRoot(root *os.Root, rootDir string, spec HostCredentials, hostHome string, resolve func(string) (string, error)) []string {
 	target, err := resolve(spec.GuestFile)
 	if err != nil {
 		return []string{fmt.Sprintf("cannot forward host credentials: %v", err)}
 	}
+	scopedRoot, relTarget, closeRoot, err := ensureTargetRoot(root, rootDir, target)
+	if err != nil {
+		return []string{fmt.Sprintf("cannot forward host credentials: %v", err)}
+	}
+	defer closeRoot()
+
 	if len(spec.SQLiteTables) > 0 {
-		err := syncHostSQLiteCredentials(spec, hostHome, target)
+		if err := validateSQLiteTargetInRoot(scopedRoot, relTarget); err != nil {
+			return []string{fmt.Sprintf("cannot write guest credentials: %v", err)}
+		}
+		skipped, err := syncHostSQLiteCredentials(spec, hostHome, filepath.Join(scopedRoot.Name(), relTarget))
 		if errors.Is(err, errHostCredentialsNotFound) {
 			return []string{"host login not found; run /login inside the guest"}
 		}
 		if err != nil {
 			return []string{fmt.Sprintf("cannot read host credentials (%v); run /login inside the guest", err)}
+		}
+		if len(skipped) > 0 {
+			return []string{fmt.Sprintf("skipped host credential sync for missing guest tables: %s; HardShell will retry after OpenCode creates them", strings.Join(skipped, ", "))}
 		}
 		return nil
 	}
@@ -105,7 +124,7 @@ func forwardHostCredentials(spec HostCredentials, hostHome string, resolve func(
 		// Never echo the blob: it holds tokens.
 		return []string{"host credentials are not valid JSON; not forwarded"}
 	}
-	if err := writeFileAtomic(target, append(blob, '\n'), 0o600); err != nil {
+	if err := writeFileAtomicRoot(scopedRoot, relTarget, append(blob, '\n'), 0o600); err != nil {
 		return []string{fmt.Sprintf("cannot write guest credentials: %v", err)}
 	}
 	return nil
@@ -115,27 +134,28 @@ func forwardHostCredentials(spec HostCredentials, hostHome string, resolve func(
 // SQLite database into target. If target does not exist yet, it initializes the
 // schema and migration state from the host database so the guest agent can open
 // and migrate the database without treating it as an uninitialized partial file.
-func syncHostSQLiteCredentialsDefault(spec HostCredentials, hostHome, target string) error {
+// In an existing database, missing tables are left for OpenCode to migrate.
+func syncHostSQLiteCredentialsDefault(spec HostCredentials, hostHome, target string) ([]string, error) {
 	if spec.HostFile == "" {
-		return errHostCredentialsNotFound
+		return nil, errHostCredentialsNotFound
 	}
 	hostDB := expandHostPath(spec.HostFile, hostHome)
 	if _, err := os.Stat(hostDB); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return errHostCredentialsNotFound
+			return nil, errHostCredentialsNotFound
 		}
-		return err
+		return nil, err
 	}
 
 	var existingTables []string
 	totalRows := 0
 	for _, tbl := range spec.SQLiteTables {
 		if !sqliteIdentRe.MatchString(tbl) {
-			return fmt.Errorf("invalid sqlite table %q", tbl)
+			return nil, fmt.Errorf("invalid sqlite table %q", tbl)
 		}
 		out, err := runSQLite(hostDB, true, fmt.Sprintf("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='%s';", tbl))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if strings.TrimSpace(out) != "1" {
 			continue
@@ -143,43 +163,82 @@ func syncHostSQLiteCredentialsDefault(spec HostCredentials, hostHome, target str
 		existingTables = append(existingTables, tbl)
 		cntOut, err := runSQLite(hostDB, true, fmt.Sprintf("SELECT count(*) FROM \"%s\";", tbl))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		n, err := strconv.Atoi(strings.TrimSpace(cntOut))
 		if err != nil {
-			return fmt.Errorf("count rows in %s: %w", tbl, err)
+			return nil, fmt.Errorf("count rows in %s: %w", tbl, err)
 		}
 		totalRows += n
 	}
 	if totalRows == 0 {
-		return errHostCredentialsNotFound
+		return nil, errHostCredentialsNotFound
 	}
 
-	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-		return err
+	targetDir := filepath.Dir(target)
+	if err := os.MkdirAll(targetDir, 0o700); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(targetDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	baseName := filepath.Base(target)
+	if err := validateSQLiteTargetInRoot(root, baseName); err != nil {
+		return nil, err
 	}
 
 	guestExists := true
-	if info, err := os.Stat(target); errors.Is(err, os.ErrNotExist) || (err == nil && info.Size() == 0) {
+	if info, err := root.Lstat(baseName); errors.Is(err, os.ErrNotExist) || (err == nil && info.Size() == 0) {
 		guestExists = false
 	} else if err != nil {
-		return err
+		return nil, err
 	}
 
+	var skipped []string
 	if !guestExists {
 		schema, err := runSQLite(hostDB, true, ".schema")
 		if err != nil {
-			return fmt.Errorf("read host db schema: %w", err)
+			return nil, fmt.Errorf("read host db schema: %w", err)
 		}
-		if _, err := runSQLite(target, false, schema); err != nil {
-			_ = os.Remove(target)
-			return fmt.Errorf("init guest db schema: %w", err)
+		if _, err := runSQLite(target, false, "PRAGMA trusted_schema = OFF;\n"+schema); err != nil {
+			_ = root.Remove(baseName)
+			return nil, fmt.Errorf("init guest db schema: %w", err)
 		}
-		_ = os.Chmod(target, 0o600)
+	} else {
+		// These names passed the identifier check above.
+		filter := "'" + strings.Join(existingTables, "','") + "'"
+		names, err := runSQLite(target, true, "PRAGMA trusted_schema = OFF;\nSELECT name FROM main.sqlite_master WHERE type='table' AND name IN ("+filter+");")
+		if err != nil {
+			return nil, fmt.Errorf("read guest db tables: %w", err)
+		}
+		guestTables := strings.Fields(names)
+		syncTables := existingTables[:0]
+		for _, tbl := range existingTables {
+			if slices.Contains(guestTables, tbl) {
+				syncTables = append(syncTables, tbl)
+			} else {
+				skipped = append(skipped, tbl)
+			}
+		}
+		existingTables = syncTables
+		if len(existingTables) == 0 {
+			return skipped, nil
+		}
+		trigOut, err := runSQLite(target, true, "PRAGMA trusted_schema = OFF;\nSELECT count(*) FROM main.sqlite_master WHERE type='trigger' OR (type='table' AND sql LIKE 'CREATE VIRTUAL TABLE%');")
+		if err != nil {
+			return nil, fmt.Errorf("inspect guest db schema: %w", err)
+		}
+		if strings.TrimSpace(trigOut) != "0" {
+			return nil, fmt.Errorf("refusing guest database with triggers or virtual tables")
+		}
 	}
 
 	escapedHostURI := "file:" + strings.ReplaceAll(hostDB, "'", "''") + "?mode=ro"
 	var sql strings.Builder
+	sql.WriteString(".bail on\n")
+	sql.WriteString("PRAGMA trusted_schema = OFF;\n")
 	fmt.Fprintf(&sql, "ATTACH DATABASE '%s' AS host_db;\n", escapedHostURI)
 	sql.WriteString("BEGIN;\n")
 	if !guestExists {
@@ -189,17 +248,18 @@ func syncHostSQLiteCredentialsDefault(spec HostCredentials, hostHome, target str
 		}
 	}
 	for _, tbl := range existingTables {
-		// Ensure the table exists in an older guest DB if the host added it in a newer migration.
-		fmt.Fprintf(&sql, "CREATE TABLE IF NOT EXISTS main.\"%s\" AS SELECT * FROM host_db.\"%s\" WHERE 0;\n", tbl, tbl)
 		fmt.Fprintf(&sql, "INSERT OR REPLACE INTO main.\"%s\" SELECT * FROM host_db.\"%s\";\n", tbl, tbl)
 	}
 	sql.WriteString("COMMIT;\n")
 
 	if _, err := runSQLite(target, false, sql.String()); err != nil {
-		return fmt.Errorf("sync guest db credentials: %w", err)
+		return nil, fmt.Errorf("sync guest db credentials: %w", err)
 	}
-	_ = os.Chmod(target, 0o600)
-	return nil
+	if f, err := root.OpenFile(baseName, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0); err == nil {
+		_ = f.Chmod(0o600)
+		_ = f.Close()
+	}
+	return skipped, nil
 }
 
 func runSQLite(dbPath string, readonly bool, script string) (string, error) {
@@ -228,12 +288,21 @@ func runSQLite(dbPath string, readonly bool, script string) (string, error) {
 // keys are preserved. RestrictedNetworkOverrides are applied last (see HostSyncRule).
 // Problems are returned as warnings and never abort the launch.
 func syncHostState(rule HostSyncRule, hostHome string, resolve func(string) (string, error), restrictedNetwork bool) []string {
+	return syncHostStateInRoot(nil, "", rule, hostHome, resolve, restrictedNetwork)
+}
+
+func syncHostStateInRoot(root *os.Root, rootDir string, rule HostSyncRule, hostHome string, resolve func(string) (string, error), restrictedNetwork bool) []string {
 	target, err := resolve(rule.GuestFile)
 	if err != nil {
 		return []string{fmt.Sprintf("cannot sync %s: %v", rule.HostFile, err)}
 	}
+	scopedRoot, relTarget, closeRoot, err := ensureTargetRoot(root, rootDir, target)
+	if err != nil {
+		return []string{fmt.Sprintf("cannot sync %s: %v", rule.HostFile, err)}
+	}
+	defer closeRoot()
 
-	guest, err := readJSONObject(target)
+	guest, err := readJSONObjectRoot(scopedRoot, relTarget)
 	if err != nil {
 		// Do not overwrite a guest file we cannot parse: it may hold guest state.
 		return []string{fmt.Sprintf("cannot sync %s: guest copy %s: %v", rule.HostFile, target, err)}
@@ -278,7 +347,7 @@ func syncHostState(rule HostSyncRule, hostHome string, resolve func(string) (str
 		}
 	}
 
-	if err := writeJSONObject(target, guest); err != nil {
+	if err := writeJSONObjectRoot(scopedRoot, relTarget, guest); err != nil {
 		warnings = append(warnings, fmt.Sprintf("cannot write synced %s: %v", target, err))
 	}
 	return warnings
@@ -344,6 +413,21 @@ func readJSONObject(p string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return decodeJSONObject(p, data)
+}
+
+func readJSONObjectRoot(root *os.Root, relPath string) (map[string]any, error) {
+	data, err := readRegularFileRoot(root, relPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]any{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return decodeJSONObject(relPath, data)
+}
+
+func decodeJSONObject(p string, data []byte) (map[string]any, error) {
 	if strings.HasSuffix(p, ".toml") {
 		if len(bytes.TrimSpace(data)) == 0 {
 			return map[string]any{}, nil
@@ -448,29 +532,43 @@ func stripJSONC(in []byte) []byte {
 // writeJSONObject writes obj as indented JSON (or TOML when p ends with .toml),
 // skipping the write when unchanged.
 func writeJSONObject(p string, obj map[string]any) error {
-	var (
-		data []byte
-		err  error
-	)
-	if strings.HasSuffix(p, ".toml") {
-		data, err = toml.Marshal(obj)
-		if err != nil {
-			return err
-		}
-		if len(data) > 0 && data[len(data)-1] != '\n' {
-			data = append(data, '\n')
-		}
-	} else {
-		data, err = json.MarshalIndent(obj, "", "  ")
-		if err != nil {
-			return err
-		}
-		data = append(data, '\n')
+	data, err := marshalJSONObject(p, obj)
+	if err != nil {
+		return err
 	}
 	if existing, err := os.ReadFile(p); err == nil && bytes.Equal(existing, data) {
 		return nil
 	}
 	return writeFileAtomic(p, data, 0o600)
+}
+
+func writeJSONObjectRoot(root *os.Root, relPath string, obj map[string]any) error {
+	data, err := marshalJSONObject(relPath, obj)
+	if err != nil {
+		return err
+	}
+	if existing, err := readRegularFileRoot(root, relPath); err == nil && bytes.Equal(existing, data) {
+		return nil
+	}
+	return writeFileAtomicRoot(root, relPath, data, 0o600)
+}
+
+func marshalJSONObject(p string, obj map[string]any) ([]byte, error) {
+	if strings.HasSuffix(p, ".toml") {
+		data, err := toml.Marshal(obj)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > 0 && data[len(data)-1] != '\n' {
+			data = append(data, '\n')
+		}
+		return data, nil
+	}
+	data, err := json.MarshalIndent(obj, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
 }
 
 // fillDefaults sets keys from defaults that are missing in dst, recursing into
@@ -513,29 +611,154 @@ func writeFileAtomic(p string, data []byte, perm os.FileMode) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(p)+".tmp-*")
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	tmpName := tmp.Name()
-	cleanup := func() { _ = os.Remove(tmpName) }
-	if err := tmp.Chmod(perm); err != nil {
-		tmp.Close()
+	defer root.Close()
+	return writeFileAtomicRoot(root, filepath.Base(p), data, perm)
+}
+
+func ensureTargetRoot(root *os.Root, rootDir, target string) (*os.Root, string, func(), error) {
+	if root != nil && rootDir != "" {
+		rel, err := filepath.Rel(rootDir, target)
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
+			return nil, "", nil, fmt.Errorf("target %q escapes agent root", target)
+		}
+		return root, rel, func() {}, nil
+	}
+	dir := filepath.Dir(target)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, "", nil, err
+	}
+	opened, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return opened, filepath.Base(target), func() { _ = opened.Close() }, nil
+}
+
+func mkdirAllRoot(root *os.Root, relDir string, perm os.FileMode) error {
+	relDir = filepath.Clean(relDir)
+	if relDir == "." {
+		return nil
+	}
+	if !filepath.IsLocal(relDir) {
+		return fmt.Errorf("invalid relative directory %q", relDir)
+	}
+	parts := strings.Split(relDir, string(filepath.Separator))
+	cur := ""
+	for _, part := range parts {
+		if cur == "" {
+			cur = part
+		} else {
+			cur = cur + string(filepath.Separator) + part
+		}
+		info, err := root.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			if err := root.Mkdir(cur, perm); err != nil && !errors.Is(err, os.ErrExist) {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("%s is not a directory", cur)
+		}
+	}
+	return nil
+}
+
+func readRegularFileRoot(root *os.Root, relPath string) ([]byte, error) {
+	f, err := root.OpenFile(relPath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", relPath)
+	}
+	if sys, ok := st.Sys().(*syscall.Stat_t); ok && sys.Nlink != 1 {
+		return nil, fmt.Errorf("%s has multiple hard links", relPath)
+	}
+	return io.ReadAll(f)
+}
+
+func writeFileAtomicRoot(root *os.Root, relPath string, data []byte, perm os.FileMode) error {
+	if !filepath.IsLocal(relPath) {
+		return fmt.Errorf("invalid target path %q", relPath)
+	}
+	dir := filepath.Dir(relPath)
+	if err := mkdirAllRoot(root, dir, 0o700); err != nil {
+		return err
+	}
+	if info, err := root.Lstat(relPath); err == nil {
+		if info.IsDir() {
+			return fmt.Errorf("%s is a directory", relPath)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	tmpRel := fmt.Sprintf(".%s.tmp-%d", filepath.Base(relPath), os.Getpid())
+	if dir != "." {
+		tmpRel = filepath.Join(dir, tmpRel)
+	}
+	_ = root.Remove(tmpRel)
+	f, err := root.OpenFile(tmpRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, perm)
+	if err != nil {
+		return err
+	}
+	cleanup := func() { _ = root.Remove(tmpRel) }
+	if err := f.Chmod(perm); err != nil {
+		_ = f.Close()
 		cleanup()
 		return err
 	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
 		cleanup()
 		return err
 	}
-	if err := tmp.Close(); err != nil {
+	if err := f.Close(); err != nil {
 		cleanup()
 		return err
 	}
-	if err := os.Rename(tmpName, p); err != nil {
+	if err := root.Rename(tmpRel, relPath); err != nil {
 		cleanup()
 		return err
+	}
+	return nil
+}
+
+func validateSQLiteTargetInRoot(root *os.Root, relTarget string) error {
+	if !filepath.IsLocal(relTarget) {
+		return fmt.Errorf("invalid sqlite target %q", relTarget)
+	}
+	if err := mkdirAllRoot(root, filepath.Dir(relTarget), 0o700); err != nil {
+		return err
+	}
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		candidate := relTarget + suffix
+		info, err := root.Lstat(candidate)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("refusing non-regular sqlite path %s", candidate)
+		}
+		if sys, ok := info.Sys().(*syscall.Stat_t); ok && sys.Nlink != 1 {
+			return fmt.Errorf("refusing hard-linked sqlite path %s", candidate)
+		}
 	}
 	return nil
 }

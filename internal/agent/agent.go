@@ -118,19 +118,35 @@ func (p AgentProfile) Prepare(hostConfigRoot string, extraArgs []string, lookupE
 		lookupEnv = os.LookupEnv
 	}
 
-	agentBaseDir := filepath.Join(hostConfigRoot, "agents", p.ID)
-	if err := os.MkdirAll(agentBaseDir, 0o700); err != nil {
-		return PreparedAgent{}, fmt.Errorf("create agent storage directory %s: %w", agentBaseDir, err)
+	if err := os.MkdirAll(hostConfigRoot, 0o700); err != nil {
+		return PreparedAgent{}, fmt.Errorf("create config root %s: %w", hostConfigRoot, err)
 	}
+	cfgRoot, err := os.OpenRoot(hostConfigRoot)
+	if err != nil {
+		return PreparedAgent{}, fmt.Errorf("open config root %s: %w", hostConfigRoot, err)
+	}
+	defer cfgRoot.Close()
+
+	agentRelDir := filepath.Join("agents", p.ID)
+	if err := mkdirAllRoot(cfgRoot, agentRelDir, 0o700); err != nil {
+		return PreparedAgent{}, fmt.Errorf("create agent storage directory %s: %w", agentRelDir, err)
+	}
+	agentBaseDir := filepath.Join(hostConfigRoot, agentRelDir)
+	root, err := cfgRoot.OpenRoot(agentRelDir)
+	if err != nil {
+		return PreparedAgent{}, fmt.Errorf("open agent storage root %s: %w", agentBaseDir, err)
+	}
+	defer root.Close()
 
 	mounts := make([]driver.MountSpec, 0, len(p.ConfigDirs))
-	var primaryHostDir, primaryGuestDir string
+	var primaryRelDir, primaryGuestDir string
 
 	for i, cfg := range p.ConfigDirs {
-		hostDir := filepath.Join(agentBaseDir, cfg.HostPath)
-		if err := os.MkdirAll(hostDir, 0o700); err != nil {
-			return PreparedAgent{}, fmt.Errorf("create agent config dir %s: %w", hostDir, err)
+		relDir := filepath.Clean(cfg.HostPath)
+		if err := mkdirAllRoot(root, relDir, 0o700); err != nil {
+			return PreparedAgent{}, fmt.Errorf("create agent config dir %s: %w", relDir, err)
 		}
+		hostDir := filepath.Join(agentBaseDir, relDir)
 
 		guestDir := ExpandGuestPath(cfg.GuestPath)
 		tag := fmt.Sprintf("agent_%s_%d", p.ID, i)
@@ -143,7 +159,7 @@ func (p AgentProfile) Prepare(hostConfigRoot string, extraArgs []string, lookupE
 		})
 
 		if i == 0 {
-			primaryHostDir = hostDir
+			primaryRelDir = relDir
 			primaryGuestDir = guestDir
 		}
 	}
@@ -151,25 +167,30 @@ func (p AgentProfile) Prepare(hostConfigRoot string, extraArgs []string, lookupE
 	symlinks := make(map[string]string)
 	// historyHostFiles maps guest history paths (e.g. /root/.claude.json) to their host backing files.
 	historyHostFiles := make(map[string]string)
-	if primaryHostDir != "" && len(p.HistoryFiles) > 0 {
-		stateHostDir := filepath.Join(primaryHostDir, ".hardshell-state")
-		if err := os.MkdirAll(stateHostDir, 0o700); err != nil {
-			return PreparedAgent{}, fmt.Errorf("create agent state dir %s: %w", stateHostDir, err)
+	if primaryRelDir != "" && len(p.HistoryFiles) > 0 {
+		stateRelDir := filepath.Join(primaryRelDir, ".hardshell-state")
+		if err := mkdirAllRoot(root, stateRelDir, 0o700); err != nil {
+			return PreparedAgent{}, fmt.Errorf("create agent state dir %s: %w", stateRelDir, err)
 		}
 		stateGuestDir := path.Join(primaryGuestDir, ".hardshell-state")
 
 		for _, hf := range p.HistoryFiles {
 			guestLinkPath := ExpandGuestPath(hf)
 			baseName := path.Base(guestLinkPath)
-			hostTargetFile := filepath.Join(stateHostDir, baseName)
-			if _, err := os.Stat(hostTargetFile); os.IsNotExist(err) {
+			relTargetFile := filepath.Join(stateRelDir, baseName)
+			hostTargetFile := filepath.Join(agentBaseDir, relTargetFile)
+			if info, err := root.Lstat(relTargetFile); os.IsNotExist(err) {
 				initialContent := []byte{}
 				if strings.HasSuffix(baseName, ".json") {
 					initialContent = []byte("{}\n")
 				}
-				if err := os.WriteFile(hostTargetFile, initialContent, 0o600); err != nil {
+				if err := writeFileAtomicRoot(root, relTargetFile, initialContent, 0o600); err != nil {
 					return PreparedAgent{}, fmt.Errorf("init history file %s: %w", hostTargetFile, err)
 				}
+			} else if err != nil {
+				return PreparedAgent{}, fmt.Errorf("stat history file %s: %w", hostTargetFile, err)
+			} else if !info.Mode().IsRegular() {
+				return PreparedAgent{}, fmt.Errorf("history file %s is not a regular file", hostTargetFile)
 			}
 			symlinks[guestLinkPath] = path.Join(stateGuestDir, baseName)
 			historyHostFiles[guestLinkPath] = hostTargetFile
@@ -186,10 +207,10 @@ func (p AgentProfile) Prepare(hostConfigRoot string, extraArgs []string, lookupE
 			return guestToHostPath(guestFile, mounts, historyHostFiles)
 		}
 		if p.HostCredentials != nil {
-			warnings = append(warnings, forwardHostCredentials(*p.HostCredentials, hostHome, resolve)...)
+			warnings = append(warnings, forwardHostCredentialsInRoot(root, agentBaseDir, *p.HostCredentials, hostHome, resolve)...)
 		}
 		for _, rule := range p.HostSync {
-			warnings = append(warnings, syncHostState(rule, hostHome, resolve, opts.RestrictedNetwork)...)
+			warnings = append(warnings, syncHostStateInRoot(root, agentBaseDir, rule, hostHome, resolve, opts.RestrictedNetwork)...)
 		}
 	}
 

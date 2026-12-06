@@ -379,6 +379,53 @@ VALUES ('cred_1', 'opencode-go', 'API key', '{"type":"key","key":"sk-test-1"}', 
 	}
 }
 
+func TestOpenCodeSQLiteSyncWaitsForGuestMigration(t *testing.T) {
+	hostHome := t.TempDir()
+	hostDB := filepath.Join(hostHome, "host.db")
+	guestDB := filepath.Join(t.TempDir(), "guest.db")
+	const credentialSchema = "CREATE TABLE credential (id TEXT PRIMARY KEY, label TEXT NOT NULL);"
+	const accountSchema = "CREATE TABLE account (id TEXT PRIMARY KEY, label TEXT NOT NULL);"
+	if _, err := runSQLite(hostDB, false, credentialSchema+accountSchema+
+		"INSERT INTO credential VALUES ('cred_1', 'Host credential'); INSERT INTO account VALUES ('acct_1', 'Host account');"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runSQLite(guestDB, false, credentialSchema+
+		"CREATE TABLE session_v2 (id TEXT PRIMARY KEY); INSERT INTO session_v2 VALUES ('guest_session');"); err != nil {
+		t.Fatal(err)
+	}
+	spec := HostCredentials{HostFile: "~/host.db", SQLiteTables: []string{"credential", "account"}}
+	sync := func() []string {
+		return forwardHostCredentials(spec, hostHome, func(string) (string, error) { return guestDB, nil })
+	}
+	check := func(query, want string) {
+		t.Helper()
+		out, err := runSQLite(guestDB, true, query)
+		if err != nil || strings.TrimSpace(out) != want {
+			t.Fatalf("%s: got %q (%v), want %q", query, out, err, want)
+		}
+	}
+
+	for range 2 {
+		if warnings := sync(); len(warnings) != 1 || !strings.Contains(warnings[0], "missing guest tables: account") {
+			t.Fatalf("expected a warning about the missing account table, got %v", warnings)
+		}
+	}
+	check("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='account';", "0")
+	check("SELECT id, label FROM credential;", "cred_1|Host credential")
+
+	// Simulate OpenCode applying its migration before the next HardShell launch.
+	if _, err := runSQLite(guestDB, false, accountSchema); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if warnings := sync(); len(warnings) != 0 {
+			t.Fatalf("unexpected warnings after migration: %v", warnings)
+		}
+	}
+	check("SELECT id, label FROM account;", "acct_1|Host account")
+	check("SELECT id FROM session_v2;", "guest_session")
+}
+
 func TestCodexCredentialsAndTOMLSync(t *testing.T) {
 	reg, err := LoadDefaultRegistry()
 	if err != nil {
@@ -706,5 +753,93 @@ func TestGuestToHostPath(t *testing.T) {
 		if err != nil || got != tc.want {
 			t.Errorf("%s: got %q, %v; want %q", tc.guest, got, err, tc.want)
 		}
+	}
+}
+
+func TestHostSyncConfinesGuestWritableState(t *testing.T) {
+	f := newClaudeFixture(t)
+	creds := []byte(`{"claudeAiOauth":{"accessToken":"tok"}}`)
+	stubHostCredentials(t, creds, nil)
+	writeJSON(t, filepath.Join(f.hostHome, ".claude", "settings.json"), map[string]any{"model": "opus"})
+
+	// 1. A symlink at the credential target file is atomically replaced without writing to the link target.
+	victim := filepath.Join(t.TempDir(), "victim.json")
+	if err := os.WriteFile(victim, []byte("DO-NOT-TOUCH"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(f.guestDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	credTarget := filepath.Join(f.guestDir, ".credentials.json")
+	if err := os.Symlink(victim, credTarget); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. A symlink at settings.json must not be read or followed on write; Prepare warns and leaves victim intact.
+	settingsTarget := filepath.Join(f.guestDir, "settings.json")
+	if err := os.Symlink(victim, settingsTarget); err != nil {
+		t.Fatal(err)
+	}
+
+	prep := f.prepare(t)
+	if got, _ := os.ReadFile(victim); string(got) != "DO-NOT-TOUCH" {
+		t.Fatalf("symlink victim was modified: %q", got)
+	}
+	info, err := os.Lstat(credTarget)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("expected credential symlink to be replaced by a regular file, got %v (%v)", info, err)
+	}
+	if len(prep.Warnings) == 0 {
+		t.Fatal("expected warning when guest settings.json is a symlink")
+	}
+
+	// 3. A symlinked config subdirectory inside the agent root must cause Prepare to fail closed.
+	_ = os.RemoveAll(f.guestDir)
+	if err := os.Symlink(t.TempDir(), f.guestDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.profile.Prepare(f.configRoot, nil, f.lookup, PrepareOptions{}); err == nil {
+		t.Fatal("expected Prepare to reject symlinked agent config directory")
+	}
+}
+
+func TestOpenCodeSQLiteSyncRejectsSymlinkSidecarsAndUntrustedTriggers(t *testing.T) {
+	hostHome := t.TempDir()
+	hostDB := filepath.Join(hostHome, "host.db")
+	guestDir := t.TempDir()
+	guestDB := filepath.Join(guestDir, "opencode.db")
+
+	const schema = "CREATE TABLE credential (id TEXT PRIMARY KEY, label TEXT NOT NULL);"
+	if _, err := runSQLite(hostDB, false, schema+"INSERT INTO credential VALUES ('cred_1', 'Host');"); err != nil {
+		t.Fatal(err)
+	}
+	// Plant an untrusted trigger in the guest DB that tries to fail or mutate another table on INSERT.
+	if _, err := runSQLite(guestDB, false, schema+`
+		CREATE TABLE canary (pwned INTEGER);
+		CREATE TRIGGER evil AFTER INSERT ON credential BEGIN
+			INSERT INTO canary VALUES (1);
+		END;
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	spec := HostCredentials{HostFile: "~/host.db", GuestFile: "~/.local/share/opencode/opencode.db", SQLiteTables: []string{"credential"}}
+	resolve := func(string) (string, error) { return guestDB, nil }
+
+	// A symlinked -wal sidecar must be rejected before running sqlite3.
+	walPath := guestDB + "-wal"
+	if err := os.Symlink(filepath.Join(t.TempDir(), "wal-target"), walPath); err != nil {
+		t.Fatal(err)
+	}
+	if warnings := forwardHostCredentials(spec, hostHome, resolve); len(warnings) == 0 {
+		t.Fatal("expected warning when guest sqlite -wal sidecar is a symlink")
+	}
+	_ = os.Remove(walPath)
+
+	// With sidecar removed, trusted_schema=OFF prevents the guest trigger from firing or succeeding invisibly.
+	_ = forwardHostCredentials(spec, hostHome, resolve)
+	canaryCount, err := runSQLite(guestDB, true, "SELECT count(*) FROM canary;")
+	if err != nil || strings.TrimSpace(canaryCount) != "0" {
+		t.Fatalf("guest trigger executed during host credential sync: canary count=%q (%v)", canaryCount, err)
 	}
 }

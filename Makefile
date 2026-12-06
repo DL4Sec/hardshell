@@ -9,7 +9,7 @@ build:
 	codesign --entitlements $(ENTITLEMENTS) --force -s - $(BINARY)
 
 guest:
-	./guest/build_alpine.sh
+	python3 guest/build_alpine.py
 
 test:
 	go test -v -exec "$(CURDIR)/scripts/sign_and_run.sh" ./...
@@ -19,4 +19,4 @@ clean:
 
 .PHONY: guest-base
 guest-base:
-	./guest/build_alpine.sh --base-only "$(CURDIR)/guest/out/base"
+	python3 guest/build_alpine.py --base-only "$(CURDIR)/guest/out/base"

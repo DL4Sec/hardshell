@@ -5,6 +5,7 @@ package driver
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,9 @@ func findTestAssets(t *testing.T) ImageAssets {
 	var candidates []ImageAssets
 	if home, err := os.UserHomeDir(); err == nil {
 		cacheDir := filepath.Join(home, ".cache", "hardshell", "images")
+		if current, err := filepath.EvalSymlinks(filepath.Join(cacheDir, "current")); err == nil {
+			cacheDir = current
+		}
 		candidates = append(candidates, ImageAssets{
 			KernelPath: filepath.Join(cacheDir, "vmlinuz"),
 			InitrdPath: filepath.Join(cacheDir, "initramfs.cpio.gz"),
@@ -36,6 +40,114 @@ func findTestAssets(t *testing.T) ImageAssets {
 	}
 	t.Skip("skipping VZDriver integration test: guest kernel/initramfs not built yet")
 	return ImageAssets{}
+}
+
+func releaseTestAssets(t *testing.T) ImageAssets {
+	t.Helper()
+	base := os.Getenv("HARDSHELL_TEST_RELEASE_BASE")
+	if base == "" {
+		t.Skip("set HARDSHELL_TEST_RELEASE_BASE to test with a rebuilt guest")
+	}
+	return ImageAssets{
+		KernelPath: filepath.Join(base, "vmlinuz"),
+		InitrdPath: filepath.Join(base, "initramfs.cpio.gz"),
+	}
+}
+
+func TestVZDriverNoninteractiveStdinEOF(t *testing.T) {
+	assets := releaseTestAssets(t)
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"empty", nil},
+		{"text", []byte("hello\n")},
+		{"multiframe-binary", bytes.Repeat([]byte{0, 4, 10, 255}, stdinChunkSize/2)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			drv, err := NewDriver()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stdout bytes.Buffer
+			if err := drv.AttachConsole(bytes.NewReader(tc.data), &stdout, &stdout); err != nil {
+				t.Fatal(err)
+			}
+			spec := GuestBootSpec{AgentBinary: "/bin/cat", WorkDir: "/tmp", Mounts: []MountSpec{{
+				Tag: "workspace", GuestPath: "/workspace", HostPath: t.TempDir(),
+			}}}
+			if err := drv.Init(assets, spec.Mounts, spec, VMResources{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := drv.Start(); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				code, err := drv.Wait()
+				if err != nil || code != 0 {
+					done <- fmt.Errorf("guest exit %d: %v", code, err)
+					return
+				}
+				done <- nil
+			}()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(5 * time.Second):
+				_ = drv.Stop()
+				t.Fatal("guest command did not exit after stdin EOF")
+			}
+			if !bytes.Equal(stdout.Bytes(), tc.data) {
+				t.Fatalf("guest returned %d bytes, expected %d matching bytes", stdout.Len(), len(tc.data))
+			}
+		})
+	}
+}
+
+func TestVZDriverGuestSignalExit(t *testing.T) {
+	assets := releaseTestAssets(t)
+	for _, tc := range []struct {
+		name        string
+		script      string
+		interactive bool
+		want        int
+	}{
+		{"raw-SIGTERM", "kill -TERM $$", false, 143},
+		{"raw-SIGKILL", "kill -KILL $$", false, 137},
+		{"pty-SIGTERM", "test -t 0 || exit 99; kill -TERM $$", true, 143},
+		{"normal-exit", "exit 42", false, 42},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			drv, err := NewDriver()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := drv.AttachConsole(strings.NewReader(""), io.Discard, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			spec := GuestBootSpec{
+				AgentBinary: "/bin/sh",
+				AgentArgs:   []string{"-c", tc.script},
+				WorkDir:     "/tmp",
+				Interactive: tc.interactive,
+				Mounts:      []MountSpec{{Tag: "workspace", GuestPath: "/workspace", HostPath: t.TempDir()}},
+			}
+			if err := drv.Init(assets, spec.Mounts, spec, VMResources{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := drv.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer drv.Stop()
+			code, err := drv.Wait()
+			if err != nil || code != tc.want {
+				t.Fatalf("guest exit %d (%v), want %d", code, err, tc.want)
+			}
+		})
+	}
 }
 
 func TestVZDriverBootMountAndExitCode(t *testing.T) {
@@ -331,7 +443,7 @@ func TestVZDriverHardeningGitReadOnlyAndNetworkOffline(t *testing.T) {
 		AgentBinary: "/bin/sh",
 		AgentArgs: []string{
 			"-c",
-			"echo ok > /workspace/allowed.txt && (echo evil > /workspace/.git/HEAD 2>&1 || echo GIT_RO_ENFORCED) && (ifconfig eth0 2>&1 || echo NET_OFFLINE_ENFORCED)",
+			"echo ok > /workspace/allowed.txt && (echo evil > /workspace/.git/HEAD 2>&1 || echo GIT_RO_ENFORCED) && (umount /workspace/.git 2>&1 || echo GIT_UMOUNT_BLOCKED) && (ifconfig eth0 2>&1 || echo NET_OFFLINE_ENFORCED)",
 		},
 		WorkDir:        "/workspace",
 		GitMode:        "read-only",
@@ -357,6 +469,9 @@ func TestVZDriverHardeningGitReadOnlyAndNetworkOffline(t *testing.T) {
 	outStr := stdout.String()
 	if !strings.Contains(outStr, "GIT_RO_ENFORCED") {
 		t.Fatalf("expected read-only .git mount enforcement, got %q", outStr)
+	}
+	if !strings.Contains(outStr, "GIT_UMOUNT_BLOCKED") {
+		t.Fatalf("expected CAP_SYS_ADMIN drop to block unmounting /workspace/.git, got %q", outStr)
 	}
 	if !strings.Contains(outStr, "NET_OFFLINE_ENFORCED") {
 		t.Fatalf("expected offline network enforcement (no eth0), got %q", outStr)

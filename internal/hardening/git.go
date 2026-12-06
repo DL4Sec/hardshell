@@ -49,18 +49,25 @@ func BuildGitMounts(gitPolicy GitPolicy, workspacePath string) ([]driver.MountSp
 
 	if gitPolicy == GitReadOnly {
 		gitDir := filepath.Join(workspacePath, ".git")
-		if info, err := os.Lstat(gitDir); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("%s: refusing a symlinked Git mount", gitDir)
-		} else if err != nil && !os.IsNotExist(err) {
-			return nil, err
-		} else if err == nil && info.IsDir() {
-			gitMounts = append(gitMounts, driver.MountSpec{
-				Tag:       "workspace_git",
-				HostPath:  gitDir,
-				GuestPath: "/workspace/.git",
-				ReadOnly:  true,
-			})
+		info, err := os.Lstat(gitDir)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				return nil, err
+			}
+			return gitMounts, nil
 		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%s: refusing a symlinked Git mount", gitDir)
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("%s: read-only Git policy requires a .git directory (linked worktrees or .git files require --git=local-only)", gitDir)
+		}
+		gitMounts = append(gitMounts, driver.MountSpec{
+			Tag:       "workspace_git",
+			HostPath:  gitDir,
+			GuestPath: "/workspace/.git",
+			ReadOnly:  true,
+		})
 	}
 
 	return gitMounts, nil

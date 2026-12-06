@@ -37,3 +37,6 @@ go.work.sum
 bin/
 guest/out/
 
+# Local repository review
+/docs/review.md
+

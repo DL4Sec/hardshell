@@ -240,6 +240,18 @@ func TestBuildMountsAndGitPolicies(t *testing.T) {
 	if _, err := eng.BuildMounts(GitPolicy("unrestricted"), workDir, nil); err == nil {
 		t.Fatal("accepted removed Git mode")
 	}
+
+	// Linked worktree / submodule with a .git file must be rejected in read-only mode
+	worktreeDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(worktreeDir, ".git"), []byte("gitdir: ../.git/worktrees/wt\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.BuildMounts(GitReadOnly, worktreeDir, nil); err == nil {
+		t.Fatal("expected read-only Git policy to reject a .git file")
+	}
+	if _, err := eng.BuildMounts(GitLocalOnly, worktreeDir, nil); err != nil {
+		t.Fatalf("expected local-only Git policy to allow a .git file: %v", err)
+	}
 }
 
 func TestGuestBootSpecWithholdsHostGitCredentials(t *testing.T) {

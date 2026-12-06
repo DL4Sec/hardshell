@@ -5,12 +5,12 @@
 - Active phase checklist and execution state: `@docs/roadmap.md`
 - User-facing CLI reference and feature status: `@README.md`
 - `GuestBootSpec` is the single source of truth passed to the guest VM at boot. Do not pass ad-hoc environment flags across `internal/driver`, `internal/hardening`, or `internal/agent`.
-- **Host Environment as Agent Toolchain Source of Truth:** During guest image provisioning (`guest/build_alpine.sh`), inspect the developer's host environment (`command -v claude`, `command -v opencode`) and install only the agents present on the host (matching the host version when possible; overrideable via `HARDSHELL_FORCE_AGENTS`). Skip installing agent binaries that are not present on the host.
+- **Host Environment as Agent Toolchain Source of Truth:** During guest image provisioning (`guest/build_alpine.py`), use the embedded registry to detect executables on the developer's host PATH and install only the agents present on the host (matching the host version when possible; overrideable via `HARDSHELL_FORCE_AGENTS`). Skip installing agent binaries that are not present on the host.
 - Never inject `CLAUDE.md` or `AGENTS.md` into `/workspace`; inject boundary rules only into the guest's isolated home config directory.
 
 ## Build & Test Commands
 - Build & sign binary: `make build` (runs `go build -o bin/hardshell ./cmd/hardshell` and signs with `entitlements.plist`)
-- Build guest Alpine kernel & initramfs: `make guest` (runs `./guest/build_alpine.sh`)
+- Build guest Alpine kernel & initramfs: `make guest` (runs `python3 guest/build_alpine.py`)
 - Run unit & integration tests: `make test` (auto-signs test binaries via `scripts/sign_and_run.sh` for `Virtualization.framework`)
 - Note on macOS Cgo (`code-hex/vz`): binaries and test binaries using `Virtualization.framework` must be signed with `com.apple.security.virtualization` (`codesign --entitlements entitlements.plist --force -s - <binary>`) before running.
 

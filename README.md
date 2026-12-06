@@ -58,6 +58,8 @@ make build
 ./bin/hardshell --codex
 ```
 
+The Python guest builder stores source-built files under `~/.cache/hardshell/images/builds`. A successful `make guest` switches all guest files together. Earlier builds remain available to running sessions until you run `make clean`.
+
 ### Common Commands
 
 ```bash
@@ -112,7 +114,7 @@ Settings take effect on the next launch. Removing an allow withdraws that grant;
 
 | Mode | Behavior |
 | :--- | :--- |
-| `read-only` *(default)* | Mounts an existing `.git` directory read-only. Project files remain editable. |
+| `read-only` *(default)* | Mounts an existing `.git` directory read-only (linked worktrees or `.git` files require `local-only`). Project files remain editable. |
 | `local-only` | Leaves Git metadata writable so the agent can create commits and branches. |
 
 Neither Git mode forwards host Git tokens or shares your SSH directory or agent socket. Git policy controls metadata writes, not network access; it does not guarantee that a remote operation will fail.
