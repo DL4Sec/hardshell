@@ -93,7 +93,7 @@ func TestPruneBaseImagesKeepsLatestTwo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	baseDir := home + "/.cache/agentbox/base"
+	baseDir := home + "/.cache/hardshell/base"
 	for _, pruned := range []string{k1, i1} {
 		if _, err := os.Stat(baseDir + "/" + pruned); !os.IsNotExist(err) {
 			t.Fatalf("expected %s to be pruned, err=%v", pruned, err)

@@ -19,7 +19,7 @@ var client = &http.Client{Timeout: 10 * time.Minute}
 
 func Cache() (string, error) {
 	home, err := os.UserHomeDir()
-	return filepath.Join(home, ".cache", "agentbox"), err
+	return filepath.Join(home, ".cache", "hardshell"), err
 }
 
 func Lock(dir string) (func(), error) {

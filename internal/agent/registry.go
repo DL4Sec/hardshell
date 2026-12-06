@@ -4,7 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"github.com/dl4sec/agentbox/internal/config"
+	"github.com/dl4sec/hardshell/internal/config"
 	"regexp"
 	"sort"
 )

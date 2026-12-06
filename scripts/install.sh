@@ -1,18 +1,18 @@
 #!/bin/sh
 # These two values are filled from the signed release in scripts/release.sh.
 set -eu
-install_agentbox() {
+install_hardshell() {
     tag='@RELEASE_TAG@'
     digest='@CLI_SHA256@'
-    asset=agentbox-darwin-arm64
+    asset=hardshell-darwin-arm64
     if [ "$(uname -s)" != Darwin ] || [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ]; then
-        echo 'Prebuilt AgentBox requires Apple Silicon. See the README for source builds.' >&2
+        echo 'Prebuilt HardShell requires Apple Silicon. See the README for source builds.' >&2
         return 1
     fi
-    root="$HOME/.local/share/agentbox/releases/$tag"
+    root="$HOME/.local/share/hardshell/releases/$tag"
     bin="$HOME/.local/bin"
-    if [ -e "$bin/agentbox" ] || [ -L "$bin/agentbox" ]; then
-        echo "Existing installation at $bin/agentbox. Use agentbox update for a managed installation." >&2
+    if [ -e "$bin/hardshell" ] || [ -L "$bin/hardshell" ]; then
+        echo "Existing installation at $bin/hardshell. Use hardshell update for a managed installation." >&2
         return 1
     fi
     mkdir -p "$bin" "$root"
@@ -20,7 +20,7 @@ install_agentbox() {
     trap 'rm -rf "$tmp"' EXIT
     if [ "$#" -eq 0 ]; then
         curl --fail --silent --show-error --location --proto '=https' \
-            "https://github.com/DL4Sec/agentbox/releases/download/$tag/$asset" -o "$tmp/$asset"
+            "https://github.com/DL4Sec/hardshell/releases/download/$tag/$asset" -o "$tmp/$asset"
     elif [ "$#" -eq 2 ] && [ "$1" = --from-dir ]; then
         cp "$2/$asset" "$tmp/$asset"
     else
@@ -36,12 +36,12 @@ install_agentbox() {
     /usr/bin/codesign --verify --strict --arch arm64 "$tmp/$asset"
     /usr/bin/codesign -d --xml --entitlements - "$tmp/$asset" > "$tmp/entitlements.plist"
     test "$(/usr/bin/plutil -extract 'com\.apple\.security\.virtualization' raw -o - "$tmp/entitlements.plist")" = true
-    test "$("$tmp/$asset" version)" = "agentbox $tag"
+    test "$("$tmp/$asset" version)" = "hardshell $tag"
     echo "Preparing supported coding agents found on this Mac..."
     "$tmp/$asset" init
     mv "$tmp/$asset" "$root/$asset"
-    ln -s "$root/$asset" "$bin/agentbox"
-    printf 'Installed AgentBox %s at %s/agentbox\n' "$tag" "$bin"
-    case ":$PATH:" in *":$bin:"*) ;; *) echo 'Add ~/.local/bin to your PATH to run agentbox.' ;; esac
+    ln -s "$root/$asset" "$bin/hardshell"
+    printf 'Installed HardShell %s at %s/hardshell\n' "$tag" "$bin"
+    case ":$PATH:" in *":$bin:"*) ;; *) echo 'Add ~/.local/bin to your PATH to run hardshell.' ;; esac
 }
-install_agentbox "$@"
+install_hardshell "$@"

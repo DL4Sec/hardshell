@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	"github.com/dl4sec/agentbox/internal/driver"
+	"github.com/dl4sec/hardshell/internal/driver"
 	"golang.org/x/term"
 )
 
@@ -59,13 +59,13 @@ func runInit() int {
 	// 5. Parse GuestBootSpec from /proc/cmdline
 	cmdlineBytes, err := os.ReadFile("/proc/cmdline")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox-init] failed to read /proc/cmdline: %v\n", err)
+		fmt.Fprintf(os.Stderr, "[hardshell-init] failed to read /proc/cmdline: %v\n", err)
 		return 1
 	}
 
 	spec, err := driver.DecodeKernelCmdline(string(cmdlineBytes))
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox-init] invalid boot spec: %v\n", err)
+		fmt.Fprintf(os.Stderr, "[hardshell-init] invalid boot spec: %v\n", err)
 		return 1
 	}
 
@@ -93,7 +93,7 @@ func runInit() int {
 	var mountedPaths []string
 	for _, m := range mounts {
 		if err := os.MkdirAll(m.GuestPath, 0o755); err != nil {
-			fmt.Fprintf(os.Stderr, "[agentbox-init] mkdir %s failed: %v\n", m.GuestPath, err)
+			fmt.Fprintf(os.Stderr, "[hardshell-init] mkdir %s failed: %v\n", m.GuestPath, err)
 			return 1
 		}
 		var flags uintptr
@@ -101,7 +101,7 @@ func runInit() int {
 			flags |= syscall.MS_RDONLY
 		}
 		if err := syscall.Mount(m.Tag, m.GuestPath, "virtiofs", flags, ""); err != nil {
-			fmt.Fprintf(os.Stderr, "[agentbox-init] mount virtiofs (%s -> %s) failed: %v\n", m.Tag, m.GuestPath, err)
+			fmt.Fprintf(os.Stderr, "[hardshell-init] mount virtiofs (%s -> %s) failed: %v\n", m.Tag, m.GuestPath, err)
 			return 1
 		}
 		mountedPaths = append(mountedPaths, m.GuestPath)
@@ -113,7 +113,7 @@ func runInit() int {
 			err = syscall.Mount(src, dst, "", syscall.MS_BIND, "")
 		}
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "[agentbox-init] bind session file %s: %v\n", dst, err)
+			fmt.Fprintf(os.Stderr, "[hardshell-init] bind session file %s: %v\n", dst, err)
 			return 1
 		}
 		mountedPaths = append(mountedPaths, dst)
@@ -126,23 +126,23 @@ func runInit() int {
 		}
 	}()
 
-	// 6. Wire persistent symlinks (e.g. ~/.claude.json -> ~/.claude/.agentbox-state/.claude.json)
+	// 6. Wire persistent symlinks (e.g. ~/.claude.json -> ~/.claude/.hardshell-state/.claude.json)
 	for linkPath, targetPath := range spec.Symlinks {
 		_ = os.MkdirAll(filepath.Dir(linkPath), 0o755)
 		_ = os.Remove(linkPath)
 		if err := os.Symlink(targetPath, linkPath); err != nil {
-			fmt.Fprintf(os.Stderr, "[agentbox-init] symlink %s -> %s failed: %v\n", linkPath, targetPath, err)
+			fmt.Fprintf(os.Stderr, "[hardshell-init] symlink %s -> %s failed: %v\n", linkPath, targetPath, err)
 		}
 	}
 
-	// Expose /opt/agentbox/bin tools in /usr/local/bin and /etc/profile.d so login shells
+	// Expose /opt/hardshell/bin tools in /usr/local/bin and /etc/profile.d so login shells
 	// (which reset PATH in /etc/profile) can always invoke `claude` and `opencode` directly.
-	linkToolchainBinaries("/opt/agentbox/bin", "/usr/local/bin")
+	linkToolchainBinaries("/opt/hardshell/bin", "/usr/local/bin")
 	_ = os.MkdirAll("/etc/profile.d", 0o755)
-	_ = os.WriteFile("/etc/profile.d/agentbox.sh", []byte("export PATH=\"/opt/agentbox/bin:$PATH\"\n"), 0o644)
+	_ = os.WriteFile("/etc/profile.d/hardshell.sh", []byte("export PATH=\"/opt/hardshell/bin:$PATH\"\n"), 0o644)
 
 	// 7. Configure environment and working directory
-	defaultPath := "/opt/agentbox/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin"
+	defaultPath := "/opt/hardshell/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin"
 	_ = os.Setenv("PATH", defaultPath)
 	_ = os.Setenv("HOME", "/root")
 	_ = os.Setenv("USER", "root")
@@ -153,7 +153,7 @@ func runInit() int {
 		_ = os.Setenv(k, v)
 	}
 	if spec.HTTPProxy != "" {
-		resolvedProxy := strings.ReplaceAll(spec.HTTPProxy, "host.agentbox.internal", gatewayIP)
+		resolvedProxy := strings.ReplaceAll(spec.HTTPProxy, "host.hardshell.internal", gatewayIP)
 		_ = os.Setenv("HTTP_PROXY", resolvedProxy)
 		_ = os.Setenv("HTTPS_PROXY", resolvedProxy)
 		_ = os.Setenv("http_proxy", resolvedProxy)
@@ -167,7 +167,7 @@ func runInit() int {
 		workDir = "/workspace"
 	}
 	if err := os.Chdir(workDir); err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox-init] chdir %s failed: %v\n", workDir, err)
+		fmt.Fprintf(os.Stderr, "[hardshell-init] chdir %s failed: %v\n", workDir, err)
 		return 1
 	}
 
@@ -176,7 +176,7 @@ func runInit() int {
 	// 8. Resolve target executable
 	binPath, err := exec.LookPath(spec.AgentBinary)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox-init] executable %q not found in guest PATH: %v\n", spec.AgentBinary, err)
+		fmt.Fprintf(os.Stderr, "[hardshell-init] executable %q not found in guest PATH: %v\n", spec.AgentBinary, err)
 		return 127
 	}
 
@@ -193,7 +193,7 @@ func runInit() int {
 	cmd.Stderr = os.Stderr
 
 	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox-init] execution error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "[hardshell-init] execution error: %v\n", err)
 		return 1
 	}
 	emitStatus(driver.GuestStatusExec)
@@ -203,7 +203,7 @@ func runInit() int {
 		if errors.As(err, &exitErr) {
 			return exitErr.ExitCode()
 		}
-		fmt.Fprintf(os.Stderr, "[agentbox-init] execution error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "[hardshell-init] execution error: %v\n", err)
 		return 1
 	}
 
@@ -213,7 +213,7 @@ func runInit() int {
 func runInteractivePTY(cmd *exec.Cmd, cols, rows uint16) int {
 	ptmx, pts, err := openPTY()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[agentbox-init] openPTY failed (%v), falling back to direct stdio\n", err)
+		fmt.Fprintf(os.Stderr, "[hardshell-init] openPTY failed (%v), falling back to direct stdio\n", err)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -256,7 +256,7 @@ func runInteractivePTY(cmd *exec.Cmd, cols, rows uint16) int {
 
 	if err := cmd.Start(); err != nil {
 		_ = pts.Close()
-		fmt.Fprintf(os.Stderr, "[agentbox-init] start interactive command failed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "[hardshell-init] start interactive command failed: %v\n", err)
 		return 1
 	}
 	// Close slave fd in parent so EOF is detected when child exits
@@ -356,9 +356,9 @@ func mustMount(source, target, fstype string, flags uintptr, data string) {
 }
 
 func setupNetworkingAndHostname() {
-	_ = syscall.Sethostname([]byte("agentbox"))
-	_ = os.WriteFile("/etc/hostname", []byte("agentbox\n"), 0o644)
-	_ = os.WriteFile("/etc/hosts", []byte("127.0.0.1\tlocalhost agentbox\n::1\t\tlocalhost ip6-localhost ip6-loopback\n"), 0o644)
+	_ = syscall.Sethostname([]byte("hardshell"))
+	_ = os.WriteFile("/etc/hostname", []byte("hardshell\n"), 0o644)
+	_ = os.WriteFile("/etc/hosts", []byte("127.0.0.1\tlocalhost hardshell\n::1\t\tlocalhost ip6-localhost ip6-loopback\n"), 0o644)
 	if _, err := os.Stat("/sbin/ifconfig"); err == nil {
 		_ = exec.Command("/sbin/ifconfig", "lo", "127.0.0.1", "up").Run()
 	} else if _, err := os.Stat("/sbin/ip"); err == nil {
@@ -382,7 +382,7 @@ func configureGuestNetwork() string {
 	if gw == "" {
 		gw = "192.168.64.1"
 	}
-	hostsEntry := fmt.Sprintf("127.0.0.1\tlocalhost agentbox\n::1\t\tlocalhost ip6-localhost ip6-loopback\n%s\thost.agentbox.internal\n", gw)
+	hostsEntry := fmt.Sprintf("127.0.0.1\tlocalhost hardshell\n::1\t\tlocalhost ip6-localhost ip6-loopback\n%s\thost.hardshell.internal\n", gw)
 	_ = os.WriteFile("/etc/hosts", []byte(hostsEntry), 0o644)
 	return gw
 }

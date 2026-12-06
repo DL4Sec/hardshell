@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/dl4sec/agentbox/internal/driver"
+	"github.com/dl4sec/hardshell/internal/driver"
 )
 
 var withheldGitEnvKeys = []string{

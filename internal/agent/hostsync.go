@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dl4sec/agentbox/internal/driver"
+	"github.com/dl4sec/hardshell/internal/driver"
 	toml "github.com/pelletier/go-toml/v2"
 )
 
@@ -54,7 +54,7 @@ func expandHostPath(p, hostHome string) string {
 }
 
 // guestToHostPath maps a guest file path to the host file backing it: either a
-// history file (symlinked into .agentbox-state) or a file under a VirtioFS
+// history file (symlinked into .hardshell-state) or a file under a VirtioFS
 // config mount. Paths outside those mappings are rejected.
 func guestToHostPath(guestFile string, mounts []driver.MountSpec, historyHostFiles map[string]string) (string, error) {
 	g := path.Clean(ExpandGuestPath(guestFile))

@@ -64,10 +64,10 @@ func TestLoadDefaultRegistryAndPrepare(t *testing.T) {
 	if _, leaked := prepClaude.Env["AWS_SECRET_ACCESS_KEY"]; leaked {
 		t.Fatal("AWS_SECRET_ACCESS_KEY leaked into guest env")
 	}
-	if target, ok := prepClaude.Symlinks["/root/.claude.json"]; !ok || target != "/root/.claude/.agentbox-state/.claude.json" {
+	if target, ok := prepClaude.Symlinks["/root/.claude.json"]; !ok || target != "/root/.claude/.hardshell-state/.claude.json" {
 		t.Fatalf("unexpected claude history symlinks: %+v", prepClaude.Symlinks)
 	}
-	expectedStateFile := filepath.Join(tmpConfigRoot, "agents", "claude", "claude", ".agentbox-state", ".claude.json")
+	expectedStateFile := filepath.Join(tmpConfigRoot, "agents", "claude", "claude", ".hardshell-state", ".claude.json")
 	if _, err := os.Stat(expectedStateFile); err != nil {
 		t.Fatalf("expected initialized history file at %s: %v", expectedStateFile, err)
 	}

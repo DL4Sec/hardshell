@@ -33,7 +33,7 @@ go.work.sum
 # .idea/
 # .vscode/
 
-# AgentBox build outputs & guest image artifacts
+# HardShell build outputs & guest image artifacts
 bin/
 guest/out/
 

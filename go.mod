@@ -1,4 +1,4 @@
-module github.com/dl4sec/agentbox
+module github.com/dl4sec/hardshell
 
 go 1.27.3
 

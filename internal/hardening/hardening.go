@@ -1,8 +1,8 @@
 package hardening
 
 import (
-	"github.com/dl4sec/agentbox/internal/agent"
-	"github.com/dl4sec/agentbox/internal/driver"
+	"github.com/dl4sec/hardshell/internal/agent"
+	"github.com/dl4sec/hardshell/internal/driver"
 )
 
 // NetworkPolicy defines outbound network access rules for the micro-VM.

@@ -8,9 +8,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dl4sec/agentbox/internal/agent"
-	"github.com/dl4sec/agentbox/internal/config"
-	"github.com/dl4sec/agentbox/internal/hardening"
+	"github.com/dl4sec/hardshell/internal/agent"
+	"github.com/dl4sec/hardshell/internal/config"
+	"github.com/dl4sec/hardshell/internal/hardening"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -43,13 +43,13 @@ func resolveConfig(path, profile, id string) (resolved, error) {
 	return r, nil
 }
 
-const configUsage = `agentbox config init [--global]
-agentbox config show|validate [--profile NAME] [--agent ID]
-agentbox config set|unset [--global] KEY [VALUE]
-agentbox config list add|remove [--global] KEY DOMAIN
-agentbox config profile list|default NAME|remove NAME
-agentbox config profile add NAME [--from NAME]
-agentbox config profile set NAME FIELD VALUE`
+const configUsage = `hardshell config init [--global]
+hardshell config show|validate [--profile NAME] [--agent ID]
+hardshell config set|unset [--global] KEY [VALUE]
+hardshell config list add|remove [--global] KEY DOMAIN
+hardshell config profile list|default NAME|remove NAME
+hardshell config profile add NAME [--from NAME]
+hardshell config profile set NAME FIELD VALUE`
 
 func configCommand(args []string) error {
 	if len(args) == 0 || slices.Contains(args, "--help") {
@@ -233,7 +233,7 @@ func checkWorkspace(dir, root string) error {
 				return err
 			}
 			if os.SameFile(base, info) {
-				return fmt.Errorf("workspace %s overlaps host AgentBox configuration %s", dir, root)
+				return fmt.Errorf("workspace %s overlaps host HardShell configuration %s", dir, root)
 			}
 			if filepath.Dir(d) == d {
 				break
