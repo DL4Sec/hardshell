@@ -84,6 +84,9 @@ make build
 ./bin/hardshell run -- /bin/sh -c "uname -a && ls -la /workspace"
 ```
 
+Noninteractive commands accept piped stdin and receive EOF when the input ends.
+If you supply an older guest image with `--initrd`, rebuild or upgrade it for EOF support.
+
 ## User Guide
 
 ### Config and profiles

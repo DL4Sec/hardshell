@@ -26,9 +26,10 @@ type VZDriver struct {
 	vm     *vz.VirtualMachine
 	config *vz.VirtualMachineConfiguration
 
-	stdin  io.Reader
-	stdout io.Writer
-	stderr io.Writer
+	stdin       io.Reader
+	stdout      io.Writer
+	stderr      io.Writer
+	framedStdin bool
 
 	inR      *os.File
 	inW      *os.File
@@ -94,6 +95,7 @@ func (d *VZDriver) Init(imagePaths ImageAssets, mounts []MountSpec, spec GuestBo
 		spec.Mounts = mounts
 	}
 
+	spec.FramedStdin = !spec.Interactive
 	encodedSpec, err := spec.EncodeKernelParam()
 	if err != nil {
 		return err
@@ -255,6 +257,7 @@ func (d *VZDriver) Init(imagePaths ImageAssets, mounts []MountSpec, spec GuestBo
 
 	d.vm = vm
 	d.config = config
+	d.framedStdin = spec.FramedStdin
 	d.inW = inW
 	d.outR = outR
 	d.ctrlInW = ctrlInW
@@ -280,9 +283,12 @@ func (d *VZDriver) Start() error {
 
 	// Stream control channel (hvc1 -> status milestones and exit code parser)
 	onStatus := d.onStatus
+	stdinReady := make(chan bool, 1)
 	d.ioWG.Add(1)
 	go func() {
 		defer d.ioWG.Done()
+		defer close(stdinReady)
+		var guestFramed, ready bool
 		scanner := bufio.NewScanner(d.ctrlOutR)
 		for scanner.Scan() {
 			code, isExit, status := ParseControlLine(scanner.Text())
@@ -293,20 +299,41 @@ func (d *VZDriver) Start() error {
 				}
 				return
 			}
+			switch status {
+			case GuestStatusFramedStdin:
+				guestFramed = true
+			case GuestStatusReady:
+				if !ready {
+					stdinReady <- guestFramed
+					ready = true
+				}
+			}
 			if status != "" && onStatus != nil {
 				onStatus(status)
 			}
 		}
 	}()
 
-	// Stream stdin if interactive
+	// Wait for the guest to advertise its stdin format before sending bytes.
+	// Older guests still receive the legacy raw console stream.
 	if d.stdin != nil {
 		go func() {
+			if d.framedStdin {
+				framed, ok := <-stdinReady
+				if !ok {
+					return
+				}
+				if framed {
+					_ = WriteStdinFrames(d.inW, d.stdin)
+					return
+				}
+			}
 			_, _ = io.Copy(d.inW, d.stdin)
 		}()
 	}
 
 	if err := d.vm.Start(); err != nil {
+		d.cleanupPipes()
 		return fmt.Errorf("start virtual machine: %w", err)
 	}
 	return nil

@@ -171,6 +171,10 @@ func runInit() int {
 		return 1
 	}
 
+	framedStdin := spec.FramedStdin && !spec.Interactive
+	if framedStdin {
+		emitStatus(driver.GuestStatusFramedStdin)
+	}
 	emitStatus(driver.GuestStatusReady)
 
 	// 8. Resolve target executable
@@ -191,12 +195,35 @@ func runInit() int {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	var stdinReader, stdinWriter *os.File
+	if framedStdin {
+		stdinReader, stdinWriter, err = os.Pipe()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[hardshell-init] create command stdin: %v\n", err)
+			return 1
+		}
+		defer stdinWriter.Close()
+		cmd.Stdin = stdinReader
+	}
 
-	if err := cmd.Start(); err != nil {
+	err = cmd.Start()
+	if stdinReader != nil {
+		_ = stdinReader.Close()
+	}
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "[hardshell-init] execution error: %v\n", err)
 		return 1
 	}
 	emitStatus(driver.GuestStatusExec)
+	if stdinWriter != nil {
+		go func() {
+			defer stdinWriter.Close()
+			err := driver.ReadStdinFrames(stdinWriter, os.Stdin)
+			if err != nil && !errors.Is(err, os.ErrClosed) && !errors.Is(err, syscall.EPIPE) {
+				fmt.Fprintf(os.Stderr, "[hardshell-init] forward stdin: %v\n", err)
+			}
+		}()
+	}
 
 	if err := cmd.Wait(); err != nil {
 		var exitErr *exec.ExitError

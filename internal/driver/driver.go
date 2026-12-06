@@ -20,6 +20,8 @@ const (
 	ControlStatusPrefix = "STATUS "
 	// GuestStatusNetwork is emitted before guest DHCP starts (only when networking is enabled).
 	GuestStatusNetwork = "net"
+	// GuestStatusFramedStdin advertises framed input before the ready milestone.
+	GuestStatusFramedStdin = "stdin-framed"
 	// GuestStatusReady is emitted once mounts, env and workdir are set up, before resolving the command.
 	GuestStatusReady = "ready"
 	// GuestStatusExec is emitted after the guest command process has started successfully.
@@ -48,6 +50,7 @@ type GuestBootSpec struct {
 	HTTPProxy      string            `json:"http_proxy"`
 	NetworkEnabled bool              `json:"network_enabled"`
 	Interactive    bool              `json:"interactive"`
+	FramedStdin    bool              `json:"framed_stdin,omitempty"`
 	Mounts         []MountSpec       `json:"mounts,omitempty"`
 	FileBindings   map[string]string `json:"file_bindings,omitempty"` // guest destination -> staged read-only guest source
 	Symlinks       map[string]string `json:"symlinks,omitempty"`      // LinkPath -> TargetPath inside guest

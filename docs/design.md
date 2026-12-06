@@ -19,6 +19,8 @@ The assets at stake are the host OS and files outside the project, the project a
 
 ## Architecture and session lifecycle
 
+Noninteractive stdin uses a framed byte stream over the console. The guest advertises support on the control channel, then closes the child process's stdin when it receives the EOF frame. Interactive sessions and older guest images use the raw console stream.
+
 ```text
 macOS host                                      Alpine micro-VM
 Global config + selected agent

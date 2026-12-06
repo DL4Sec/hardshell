@@ -38,6 +38,66 @@ func findTestAssets(t *testing.T) ImageAssets {
 	return ImageAssets{}
 }
 
+func TestVZDriverNoninteractiveStdinEOF(t *testing.T) {
+	base := os.Getenv("HARDSHELL_TEST_RELEASE_BASE")
+	if base == "" {
+		t.Skip("set HARDSHELL_TEST_RELEASE_BASE to test stdin with a rebuilt guest")
+	}
+	assets := ImageAssets{
+		KernelPath: filepath.Join(base, "vmlinuz"),
+		InitrdPath: filepath.Join(base, "initramfs.cpio.gz"),
+	}
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"empty", nil},
+		{"text", []byte("hello\n")},
+		{"multiframe-binary", bytes.Repeat([]byte{0, 4, 10, 255}, stdinChunkSize/2)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			drv, err := NewDriver()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stdout bytes.Buffer
+			if err := drv.AttachConsole(bytes.NewReader(tc.data), &stdout, &stdout); err != nil {
+				t.Fatal(err)
+			}
+			spec := GuestBootSpec{AgentBinary: "/bin/cat", WorkDir: "/tmp", Mounts: []MountSpec{{
+				Tag: "workspace", GuestPath: "/workspace", HostPath: t.TempDir(),
+			}}}
+			if err := drv.Init(assets, spec.Mounts, spec, VMResources{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := drv.Start(); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				code, err := drv.Wait()
+				if err != nil || code != 0 {
+					done <- fmt.Errorf("guest exit %d: %v", code, err)
+					return
+				}
+				done <- nil
+			}()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(5 * time.Second):
+				_ = drv.Stop()
+				t.Fatal("guest command did not exit after stdin EOF")
+			}
+			if !bytes.Equal(stdout.Bytes(), tc.data) {
+				t.Fatalf("guest returned %d bytes, expected %d matching bytes", stdout.Len(), len(tc.data))
+			}
+		})
+	}
+}
+
 func TestVZDriverBootMountAndExitCode(t *testing.T) {
 	assets := findTestAssets(t)
 	workDir := t.TempDir()
