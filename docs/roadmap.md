@@ -45,10 +45,10 @@
 
 **Goal:** Install, launch, and update HardShell without building the guest locally.
 
-- [ ] Distribute verified guest images and obtain them automatically on first use.
+- [x] Distribute verified guest images and obtain them automatically on first use.
 - [x] Install every detected supported agent and offer to match changed host versions at launch.
-- [ ] Detect stale images and agent versions, and let users refresh them.
-- [ ] Offer a one-line Apple Silicon installer, release checks, and CLI updates.
+- [x] Detect stale images and agent versions, and let users refresh them.
+- [x] Offer a one-line Apple Silicon installer, release checks, and CLI updates.
 
 ## Phase 6: Workspace management
 

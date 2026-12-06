@@ -22,14 +22,14 @@
 
 ### Apple Silicon release installation
 
-While the repository is private, use [Build from source](#build-from-source). The command below requires a publicly accessible HardShell release with the renamed CLI and guest images.
+On an Apple Silicon Mac running macOS 13 or later, install the latest stable release.
 
 ```sh
 curl -fsSL https://github.com/DL4Sec/hardshell/releases/latest/download/install.sh | /bin/sh
 hardshell --claude
 ```
 
-The installer detects every supported coding agent on your Mac’s PATH and prepares its matching Linux version before installing the CLI in `~/.local/bin`. With no supported agents installed, you can still use the base shell. The first launch downloads the pinned Alpine guest.
+The installer detects every supported coding agent on your Mac’s PATH and prepares its matching Linux version before installing the CLI in `~/.local/bin`. Add that directory to your PATH if prompted. With no supported agents installed, you can still use the base shell. The first launch downloads the pinned Alpine guest.
 
 Every release session checks the host versions, including shell sessions. If Claude has changed while you’re launching Codex, HardShell offers to switch its installed Claude version. Enter or `n` keeps the installed version and asks again on a later interactive launch. Quiet and noninteractive launches keep existing versions automatically. Selecting a newly installed host agent prepares it on first use. Sessions mount only the selected agent. Use `refresh --agent <id>` to explicitly adopt its current host version.
 
