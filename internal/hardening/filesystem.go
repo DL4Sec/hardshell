@@ -8,13 +8,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dl4sec/agentbox/internal/driver"
+	"github.com/dl4sec/hardshell/internal/driver"
 )
 
 // BuildMounts assembles the ordered VirtioFS MountSpec list:
 // 1. /workspace (RW)
 // 2. /workspace/.git (RO overlay when gitPolicy == GitReadOnly and .git directory exists)
-// 3. Extra mounts (read-only toolchain /opt/agentbox and isolated agent config dirs)
+// 3. Extra mounts (read-only toolchain /opt/hardshell and isolated agent config dirs)
 func (e *Engine) BuildMounts(gitPolicy GitPolicy, workspacePath string, extraMounts []driver.MountSpec) ([]driver.MountSpec, error) {
 	absWork, err := filepath.Abs(workspacePath)
 	if err != nil {

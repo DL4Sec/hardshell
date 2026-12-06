@@ -11,13 +11,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dl4sec/agentbox/internal/agent"
-	"github.com/dl4sec/agentbox/internal/config"
-	"github.com/dl4sec/agentbox/internal/driver"
-	"github.com/dl4sec/agentbox/internal/hardening"
-	"github.com/dl4sec/agentbox/internal/provision"
-	"github.com/dl4sec/agentbox/internal/release"
-	"github.com/dl4sec/agentbox/internal/session"
+	"github.com/dl4sec/hardshell/internal/agent"
+	"github.com/dl4sec/hardshell/internal/config"
+	"github.com/dl4sec/hardshell/internal/driver"
+	"github.com/dl4sec/hardshell/internal/hardening"
+	"github.com/dl4sec/hardshell/internal/provision"
+	"github.com/dl4sec/hardshell/internal/release"
+	"github.com/dl4sec/hardshell/internal/session"
 )
 
 func main() {
@@ -50,7 +50,7 @@ func run(args []string) int {
 	case "shell":
 		return launch(args[1:], true)
 	case "version", "--version", "-v":
-		fmt.Printf("agentbox %s\n", release.Version)
+		fmt.Printf("hardshell %s\n", release.Version)
 		return 0
 	case "help", "--help", "-h":
 		printUsage(os.Stdout)
@@ -105,7 +105,7 @@ func launch(args []string, shell bool) int {
 			if k == "memory" {
 				field = "memory_mb"
 			}
-			fmt.Fprintln(os.Stderr, session.ErrorLine(session.IsTerminal(int(os.Stderr.Fd())), "--%s was removed. Use 'agentbox config profile set NAME %s VALUE', then launch with --profile NAME.", k, field))
+			fmt.Fprintln(os.Stderr, session.ErrorLine(session.IsTerminal(int(os.Stderr.Fd())), "--%s was removed. Use 'hardshell config profile set NAME %s VALUE', then launch with --profile NAME.", k, field))
 			return 2
 		}
 		fmt.Fprint(os.Stderr, diagnostics.String())
@@ -217,9 +217,9 @@ func launch(args []string, shell bool) int {
 	var extraMounts []driver.MountSpec
 	if toolchainDir != "" {
 		extraMounts = append(extraMounts, driver.MountSpec{
-			Tag:       "agentbox_toolchain",
+			Tag:       "hardshell_toolchain",
 			HostPath:  toolchainDir,
-			GuestPath: "/opt/agentbox",
+			GuestPath: "/opt/hardshell",
 			ReadOnly:  true,
 		})
 	}
@@ -255,7 +255,7 @@ func launch(args []string, shell bool) int {
 				return fail(1, "%v", err)
 			}
 			defer os.RemoveAll(sessionDir)
-			const guestSession = "/run/agentbox/session"
+			const guestSession = "/run/hardshell/session"
 			if _, err := session.StageAgentRules(sessionDir,
 				prepared.Mounts[0].HostPath,
 				profile.GlobalRuleRel,
@@ -281,7 +281,7 @@ func launch(args []string, shell bool) int {
 		p.Done()
 	} else {
 		if len(passthroughArgs) == 0 {
-			return fail(2, "error: missing agent flag (--claude, --opencode, --codex) or command (agentbox run -- <cmd> [args...])")
+			return fail(2, "error: missing agent flag (--claude, --opencode, --codex) or command (hardshell run -- <cmd> [args...])")
 		}
 		mounts, err = eng.BuildMounts(gitPolicy, resolvedDir, extraMounts)
 		if err != nil {
@@ -450,7 +450,7 @@ func resolveImageAssets(kernelOverride, initrdOverride string) (driver.ImageAsse
 	}
 	var candidates []candidate
 	if home, err := os.UserHomeDir(); err == nil {
-		cacheDir := filepath.Join(home, ".cache", "agentbox", "images")
+		cacheDir := filepath.Join(home, ".cache", "hardshell", "images")
 		candidates = append(candidates, candidate{
 			assets: driver.ImageAssets{
 				KernelPath: filepath.Join(cacheDir, "vmlinuz"),
@@ -510,15 +510,15 @@ func dirExists(path string) bool {
 
 func printUsage(out *os.File) {
 	fmt.Fprintln(out, "Usage:")
-	fmt.Fprintln(out, "  agentbox --claude [agent-args...]")
-	fmt.Fprintln(out, "  agentbox --opencode [agent-args...]")
-	fmt.Fprintln(out, "  agentbox --codex [agent-args...]")
-	fmt.Fprintln(out, "  agentbox run [-q] [--claude | --opencode | --codex | --agent=<id>] [--profile NAME] [--dir PATH] [-- <args...>]")
-	fmt.Fprintln(out, "  agentbox run [-i] [--profile NAME] [--dir PATH] -- <command> [args...]")
-	fmt.Fprintln(out, "  agentbox shell [--profile NAME] [--dir PATH]")
-	fmt.Fprintln(out, "  agentbox config --help")
-	fmt.Fprintln(out, "  agentbox init")
-	fmt.Fprintln(out, "  agentbox update [--check]")
-	fmt.Fprintln(out, "  agentbox refresh [--agent <id>]")
-	fmt.Fprintln(out, "  agentbox version")
+	fmt.Fprintln(out, "  hardshell --claude [agent-args...]")
+	fmt.Fprintln(out, "  hardshell --opencode [agent-args...]")
+	fmt.Fprintln(out, "  hardshell --codex [agent-args...]")
+	fmt.Fprintln(out, "  hardshell run [-q] [--claude | --opencode | --codex | --agent=<id>] [--profile NAME] [--dir PATH] [-- <args...>]")
+	fmt.Fprintln(out, "  hardshell run [-i] [--profile NAME] [--dir PATH] -- <command> [args...]")
+	fmt.Fprintln(out, "  hardshell shell [--profile NAME] [--dir PATH]")
+	fmt.Fprintln(out, "  hardshell config --help")
+	fmt.Fprintln(out, "  hardshell init")
+	fmt.Fprintln(out, "  hardshell update [--check]")
+	fmt.Fprintln(out, "  hardshell refresh [--agent <id>]")
+	fmt.Fprintln(out, "  hardshell version")
 }

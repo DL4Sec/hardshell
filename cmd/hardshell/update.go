@@ -6,12 +6,12 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dl4sec/agentbox/internal/agent"
-	"github.com/dl4sec/agentbox/internal/config"
-	"github.com/dl4sec/agentbox/internal/driver"
-	"github.com/dl4sec/agentbox/internal/provision"
-	"github.com/dl4sec/agentbox/internal/release"
-	"github.com/dl4sec/agentbox/internal/session"
+	"github.com/dl4sec/hardshell/internal/agent"
+	"github.com/dl4sec/hardshell/internal/config"
+	"github.com/dl4sec/hardshell/internal/driver"
+	"github.com/dl4sec/hardshell/internal/provision"
+	"github.com/dl4sec/hardshell/internal/release"
+	"github.com/dl4sec/hardshell/internal/session"
 )
 
 func launchImages(kernel, initrd string, status func(string)) (driver.ImageAssets, string, error) {
@@ -36,9 +36,9 @@ func confirmVersion(id, installed, detected string, quiet bool) bool {
 		return false
 	}
 	if installed == "" {
-		fmt.Fprintf(os.Stderr, "Install newly detected %s %s in AgentBox? [y/N] ", id, detected)
+		fmt.Fprintf(os.Stderr, "Install newly detected %s %s in HardShell? [y/N] ", id, detected)
 	} else {
-		fmt.Fprintf(os.Stderr, "Host %s is %s; AgentBox has %s. Switch to %s? [y/N] ", id, detected, installed, detected)
+		fmt.Fprintf(os.Stderr, "Host %s is %s; HardShell has %s. Switch to %s? [y/N] ", id, detected, installed, detected)
 	}
 	answer, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil {
@@ -56,7 +56,7 @@ func maintenance(args []string) int {
 	switch args[0] {
 	case "provision-agent":
 		if len(args) != 2 {
-			fmt.Fprintln(os.Stderr, "usage: agentbox provision-agent AGENT")
+			fmt.Fprintln(os.Stderr, "usage: hardshell provision-agent AGENT")
 			return 2
 		}
 		var dir string
@@ -66,12 +66,12 @@ func maintenance(args []string) int {
 		}
 	case "init":
 		if len(args) != 1 {
-			fmt.Fprintln(os.Stderr, "usage: agentbox init")
+			fmt.Fprintln(os.Stderr, "usage: hardshell init")
 			return 2
 		}
 		p := session.NewProgress(os.Stderr, session.IsTerminal(int(os.Stderr.Fd())), false)
 		defer p.Finish()
-		p.Step("Initializing AgentBox")
+		p.Step("Initializing HardShell")
 		var root string
 		root, err = agent.DefaultHostConfigRoot()
 		if err == nil {
@@ -83,11 +83,11 @@ func maintenance(args []string) int {
 		if err != nil {
 			p.Fail()
 		} else {
-			p.Complete("Initialized AgentBox")
+			p.Complete("Initialized HardShell")
 		}
 	case "update":
 		if len(args) > 2 || len(args) == 2 && args[1] != "--check" {
-			fmt.Fprintln(os.Stderr, "usage: agentbox update [--check]")
+			fmt.Fprintln(os.Stderr, "usage: hardshell update [--check]")
 			return 2
 		}
 		if len(args) == 2 {
@@ -104,9 +104,9 @@ func maintenance(args []string) int {
 			p.Fail()
 		} else {
 			if updated {
-				p.Complete(fmt.Sprintf("Updated agentbox %s -> %s", release.Version, tag))
+				p.Complete(fmt.Sprintf("Updated hardshell %s -> %s", release.Version, tag))
 			} else {
-				p.Complete(fmt.Sprintf("AgentBox %s is up to date", release.Version))
+				p.Complete(fmt.Sprintf("HardShell %s is up to date", release.Version))
 			}
 		}
 	case "refresh":
@@ -114,7 +114,7 @@ func maintenance(args []string) int {
 		if len(args) == 3 && args[1] == "--agent" && args[2] != "" {
 			id = args[2]
 		} else if len(args) != 1 {
-			fmt.Fprintln(os.Stderr, "usage: agentbox refresh [--agent <id>]")
+			fmt.Fprintln(os.Stderr, "usage: hardshell refresh [--agent <id>]")
 			return 2
 		}
 		if release.BaseTag == "" {

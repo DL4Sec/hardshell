@@ -16,7 +16,7 @@ func findTestAssets(t *testing.T) ImageAssets {
 	t.Helper()
 	var candidates []ImageAssets
 	if home, err := os.UserHomeDir(); err == nil {
-		cacheDir := filepath.Join(home, ".cache", "agentbox", "images")
+		cacheDir := filepath.Join(home, ".cache", "hardshell", "images")
 		candidates = append(candidates, ImageAssets{
 			KernelPath: filepath.Join(cacheDir, "vmlinuz"),
 			InitrdPath: filepath.Join(cacheDir, "initramfs.cpio.gz"),
@@ -192,7 +192,7 @@ func TestVZDriverInteractivePTYResizeAndAgentMounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EvalSymlinks(agentCfgDir): %v", err)
 	}
-	stateDir := filepath.Join(resolvedAgentCfgDir, ".agentbox-state")
+	stateDir := filepath.Join(resolvedAgentCfgDir, ".hardshell-state")
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		t.Fatalf("MkdirAll(stateDir): %v", err)
 	}
@@ -238,7 +238,7 @@ func TestVZDriverInteractivePTYResizeAndAgentMounts(t *testing.T) {
 		Rows:        43,
 		Mounts:      mounts,
 		Symlinks: map[string]string{
-			"/root/.claude.json": "/root/.claude/.agentbox-state/.claude.json",
+			"/root/.claude.json": "/root/.claude/.hardshell-state/.claude.json",
 		},
 	}
 

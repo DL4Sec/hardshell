@@ -1,6 +1,6 @@
-# AgentBox: system design and threat model
+# HardShell: system design and threat model
 
-AgentBox runs a coding agent, shell, or one-off command in an Alpine Linux micro-VM on macOS. The developer chooses a project to share and a host-owned profile. The VM separates guest execution from the host; it does **not** make edits to shared files disposable.
+HardShell runs a coding agent, shell, or one-off command in an Alpine Linux micro-VM on macOS. The developer chooses a project to share and a host-owned profile. The VM separates guest execution from the host; it does **not** make edits to shared files disposable.
 
 ## Threat model
 
@@ -11,7 +11,7 @@ The assets at stake are the host OS and files outside the project, the project a
 | Threat | Current control | Residual risk |
 |---|---|---|
 | Guest code reads host files or modifies the host OS | Code runs under a separate guest kernel. The host explicitly selects the shared directories; the user's home and ambient environment are not forwarded wholesale. | Anything the developer puts in the shared project, including secrets, is exposed to the guest. Isolation depends on the host hypervisor and its virtual devices. |
-| A repository changes the sandbox policy | AgentBox reads only the host's global config. It refuses to mount a project that overlaps the AgentBox config directory. | Repository content can still influence the agent. The rules shown to the agent are guidance, not an access control. |
+| A repository changes the sandbox policy | HardShell reads only the host's global config. It refuses to mount a project that overlaps the HardShell config directory. | Repository content can still influence the agent. The rules shown to the agent are guidance, not an access control. |
 | Code sends project data to an external service | The filtered proxy checks the destinations of requests it handles. Offline mode omits the VM network interface. | `agent-only` is not a VM-wide firewall. Its rules cover proxy-aware clients, and even an allowed endpoint can receive sensitive data. |
 | Guest code reads credentials or uses connected accounts | The host selects credentials for the active agent. Restricted sessions disable Claude.ai connectors and Codex apps; the filtered proxy denies registered connector gateway domains. | Passed-through API keys and forwarded Claude, OpenCode, or Codex credentials are readable in the guest. **Possible future mitigation (not implemented):** keep long-lived agent credentials on the host. |
 | An agent changes repository history or pushes changes | Read-only Git overlays an existing `.git` directory; neither Git mode forwards host Git tokens, SSH keys, or the SSH agent socket. | Git policy is not a remote-operation ban. Credentials already available to the guest are outside the host credential filter. |
@@ -49,13 +49,13 @@ The installer creates a symlink under `~/.local/bin` to a versioned executable. 
 | Guest-visible data | Lifetime and access |
 |---|---|
 | `/workspace` | Writable VirtioFS share of the selected host project. Edits survive VM shutdown, including when Git metadata is read-only. |
-| Agent settings and history | Selected paths in the guest home map to host storage under `~/.config/agentbox/agents/<id>`. State is scoped **per agent**, not per workspace. |
-| Toolchain and sandbox rules | The toolchain is shared read-only. Rules describing the effective profile are staged per session and bound into the agent's isolated home, preserving custom instructions outside the managed block. AgentBox does not inject rule files into the project. |
+| Agent settings and history | Selected paths in the guest home map to host storage under `~/.config/hardshell/agents/<id>`. State is scoped **per agent**, not per workspace. |
+| Toolchain and sandbox rules | The toolchain is shared read-only. Rules describing the effective profile are staged per session and bound into the agent's isolated home, preserving custom instructions outside the managed block. HardShell does not inject rule files into the project. |
 | Guest root filesystem | Booted from the initramfs. Changes outside persistent shares are ephemeral. |
 
 ## Global configuration and profiles
 
-The host creates `~/.config/agentbox/config.yaml` from the [default template](../internal/config/defaults.yaml) if missing. `--dir` selects a project, not a configuration source. `config show` and launch use the same resolver.
+The host creates `~/.config/hardshell/config.yaml` from the [default template](../internal/config/defaults.yaml) if missing. `--dir` selects a project, not a configuration source. `config show` and launch use the same resolver.
 
 | Schema field | Meaning |
 |---|---|
@@ -75,9 +75,9 @@ Network and Git are independent. For example, the supplied `permissive` profile 
 |---|---|
 | `agent-only` | Attaches a NAT interface and sets guest HTTP(S) proxy variables. The host filters HTTP requests and HTTPS `CONNECT` destinations. It also checks TLS SNI when available, without decrypting application traffic. |
 | `offline` | No VM network interface is attached. Host/guest filesystem and console devices still work. |
-| `unrestricted` | Attaches a NAT interface without the AgentBox filtering proxy. |
+| `unrestricted` | Attaches a NAT interface without the HardShell filtering proxy. |
 
-In filtered mode, shared domain grants come from global config; provider grants come from the **selected agent's** [registry entry](../internal/agent/registry.json). Global blocks and registered disabled-connector domains take precedence, including in shell sessions. Domains match the named host or its subdomains. If nothing grants a destination, the proxy denies it. An HTTP request or initial CONNECT denied by AgentBox receives `403` with `X-AgentBox-Block-Reason`; an ordinary upstream `403` is not evidence of a sandbox block.
+In filtered mode, shared domain grants come from global config; provider grants come from the **selected agent's** [registry entry](../internal/agent/registry.json). Global blocks and registered disabled-connector domains take precedence, including in shell sessions. Domains match the named host or its subdomains. If nothing grants a destination, the proxy denies it. An HTTP request or initial CONNECT denied by HardShell receives `403` with `X-HardShell-Block-Reason`; an ordinary upstream `403` is not evidence of a sandbox block.
 
 | Git mode | Behavior |
 |---|---|

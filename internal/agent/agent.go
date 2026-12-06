@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dl4sec/agentbox/internal/driver"
+	"github.com/dl4sec/hardshell/internal/driver"
 )
 
 const guestHomeDir = "/root"
@@ -65,7 +65,7 @@ type PrepareOptions struct {
 	RestrictedNetwork bool
 }
 
-// ConfigMapping maps an isolated host directory under ~/.config/agentbox/agents/<id>/
+// ConfigMapping maps an isolated host directory under ~/.config/hardshell/agents/<id>/
 // to a target path inside the guest VM.
 type ConfigMapping struct {
 	HostPath  string `json:"host_path"`
@@ -95,13 +95,13 @@ func ExpandGuestPath(p string) string {
 	return p
 }
 
-// DefaultHostConfigRoot returns ~/.config/agentbox on the host.
+// DefaultHostConfigRoot returns ~/.config/hardshell on the host.
 func DefaultHostConfigRoot() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve user home dir: %w", err)
 	}
-	return filepath.Join(home, ".config", "agentbox"), nil
+	return filepath.Join(home, ".config", "hardshell"), nil
 }
 
 // Prepare provisions isolated host storage under <hostConfigRoot>/agents/<id>/,
@@ -152,11 +152,11 @@ func (p AgentProfile) Prepare(hostConfigRoot string, extraArgs []string, lookupE
 	// historyHostFiles maps guest history paths (e.g. /root/.claude.json) to their host backing files.
 	historyHostFiles := make(map[string]string)
 	if primaryHostDir != "" && len(p.HistoryFiles) > 0 {
-		stateHostDir := filepath.Join(primaryHostDir, ".agentbox-state")
+		stateHostDir := filepath.Join(primaryHostDir, ".hardshell-state")
 		if err := os.MkdirAll(stateHostDir, 0o700); err != nil {
 			return PreparedAgent{}, fmt.Errorf("create agent state dir %s: %w", stateHostDir, err)
 		}
-		stateGuestDir := path.Join(primaryGuestDir, ".agentbox-state")
+		stateGuestDir := path.Join(primaryGuestDir, ".hardshell-state")
 
 		for _, hf := range p.HistoryFiles {
 			guestLinkPath := ExpandGuestPath(hf)

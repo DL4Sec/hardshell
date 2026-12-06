@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dl4sec/agentbox/internal/agent"
-	"github.com/dl4sec/agentbox/internal/config"
+	"github.com/dl4sec/hardshell/internal/agent"
+	"github.com/dl4sec/hardshell/internal/config"
 )
 
 // EgressPolicy records the inputs separately so preview and in-session advice

@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dl4sec/agentbox/internal/agent"
+	"github.com/dl4sec/hardshell/internal/agent"
 )
 
 var versionPattern = regexp.MustCompile(`[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\b`)

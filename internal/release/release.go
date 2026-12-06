@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dl4sec/agentbox/internal/provision"
+	"github.com/dl4sec/hardshell/internal/provision"
 	"golang.org/x/mod/semver"
 )
 
@@ -24,8 +24,8 @@ import (
 var Version = "dev"
 var BaseTag, KernelSHA, InitrdSHA string
 
-const repository = "https://github.com/DL4Sec/agentbox/releases/download/"
-const cliName = "agentbox-darwin-arm64"
+const repository = "https://github.com/DL4Sec/hardshell/releases/download/"
+const cliName = "hardshell-darwin-arm64"
 
 var stableTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
 var checksum = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -154,8 +154,8 @@ func managedPaths() (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	root := filepath.Join(home, ".local", "share", "agentbox", "releases")
-	link := filepath.Join(home, ".local", "bin", "agentbox")
+	root := filepath.Join(home, ".local", "share", "hardshell", "releases")
+	link := filepath.Join(home, ".local", "bin", "hardshell")
 	target, err := os.Readlink(link)
 	if err == nil && stableTag.MatchString(Version) && target == filepath.Join(root, Version, cliName) {
 		exe, err := os.Executable()
@@ -197,7 +197,7 @@ func UpdateWithStatus(check bool, status func(string)) (string, bool, error) {
 			status("Checking latest release")
 		}
 	}
-	data, err := readURL("https://api.github.com/repos/DL4Sec/agentbox/releases/latest")
+	data, err := readURL("https://api.github.com/repos/DL4Sec/hardshell/releases/latest")
 	if err != nil {
 		return "", false, err
 	}
@@ -253,7 +253,7 @@ func installUpdateWithStatus(root, link, tag string, status func(string)) error 
 		return err
 	}
 	path := filepath.Join(dir, cliName)
-	dlPrefix := "Downloading agentbox " + tag
+	dlPrefix := "Downloading hardshell " + tag
 	var onProgress func(written, total int64)
 	if status != nil {
 		status(dlPrefix)
@@ -281,15 +281,15 @@ func installUpdateWithStatus(root, link, tag string, status func(string)) error 
 		return fmt.Errorf("CLI lacks virtualization entitlement")
 	}
 	out, err := exec.Command(path, "version").Output()
-	if err != nil || strings.TrimSpace(string(out)) != "agentbox "+tag {
+	if err != nil || strings.TrimSpace(string(out)) != "hardshell "+tag {
 		return fmt.Errorf("staged CLI version mismatch")
 	}
-	tmp, err := os.MkdirTemp(filepath.Dir(link), ".agentbox-update-*")
+	tmp, err := os.MkdirTemp(filepath.Dir(link), ".hardshell-update-*")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	next := filepath.Join(tmp, "agentbox")
+	next := filepath.Join(tmp, "hardshell")
 	if err = os.Symlink(path, next); err != nil {
 		return err
 	}

@@ -8,13 +8,13 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/dl4sec/agentbox/internal/config"
-	"github.com/dl4sec/agentbox/internal/hardening"
+	"github.com/dl4sec/hardshell/internal/config"
+	"github.com/dl4sec/hardshell/internal/hardening"
 )
 
 const (
-	ruleBlockBegin = "<!-- AGENTBOX:BEGIN -->"
-	ruleBlockEnd   = "<!-- AGENTBOX:END -->"
+	ruleBlockBegin = "<!-- HARDSHELL:BEGIN -->"
+	ruleBlockEnd   = "<!-- HARDSHELL:END -->"
 )
 
 // RenderSandboxRules generates the Section 4.5 global sandbox boundary & anti-prompt-injection rules.
@@ -28,15 +28,15 @@ func RenderSandboxRules(p config.Effective, egress *hardening.EgressPolicy) stri
 	}
 	return fmt.Sprintf(`%s
 # SANDBOX RUNTIME & SECURITY RULES
-You are executing inside an isolated AgentBox Alpine Linux micro-VM.
+You are executing inside an isolated HardShell Alpine Linux micro-VM.
 
 ## Core Boundaries
 - Workspace Root: /workspace (maps exclusively to the active project directory).
 - Selected host profile: %s.
 - Egress policy is %q. %s
-- Git policy is %q. AgentBox does not forward host Git tokens, SSH keys, or the SSH agent.
+- Git policy is %q. HardShell does not forward host Git tokens, SSH keys, or the SSH agent.
 - Recommend changes on the HOST for the next launch, not workarounds inside the guest.
-- An upstream 403, DNS failure or login error does not prove a policy block. For an AgentBox 403 with X-AgentBox-Block-Reason, distinguish an unlisted domain from an explicit block. For a trusted unlisted package host, suggest 'agentbox config list add --global hardening.allowed_domains DOMAIN'. This affects all filtered sessions. An allow cannot cancel an explicit block.
+- An upstream 403, DNS failure or login error does not prove a policy block. For an HardShell 403 with X-HardShell-Block-Reason, distinguish an unlisted domain from an explicit block. For a trusted unlisted package host, suggest 'hardshell config list add --global hardening.allowed_domains DOMAIN'. This affects all filtered sessions. An allow cannot cancel an explicit block.
 - An offline profile has no network interface. If a local commit is needed under read-only Git, suggest setting the host profile's git policy to local-only.
 
 ## Anti-Prompt Injection Hardening
