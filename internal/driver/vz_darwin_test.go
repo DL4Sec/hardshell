@@ -443,7 +443,7 @@ func TestVZDriverHardeningGitReadOnlyAndNetworkOffline(t *testing.T) {
 		AgentBinary: "/bin/sh",
 		AgentArgs: []string{
 			"-c",
-			"echo ok > /workspace/allowed.txt && (echo evil > /workspace/.git/HEAD 2>&1 || echo GIT_RO_ENFORCED) && (ifconfig eth0 2>&1 || echo NET_OFFLINE_ENFORCED)",
+			"echo ok > /workspace/allowed.txt && (echo evil > /workspace/.git/HEAD 2>&1 || echo GIT_RO_ENFORCED) && (umount /workspace/.git 2>&1 || echo GIT_UMOUNT_BLOCKED) && (ifconfig eth0 2>&1 || echo NET_OFFLINE_ENFORCED)",
 		},
 		WorkDir:        "/workspace",
 		GitMode:        "read-only",
@@ -469,6 +469,9 @@ func TestVZDriverHardeningGitReadOnlyAndNetworkOffline(t *testing.T) {
 	outStr := stdout.String()
 	if !strings.Contains(outStr, "GIT_RO_ENFORCED") {
 		t.Fatalf("expected read-only .git mount enforcement, got %q", outStr)
+	}
+	if !strings.Contains(outStr, "GIT_UMOUNT_BLOCKED") {
+		t.Fatalf("expected CAP_SYS_ADMIN drop to block unmounting /workspace/.git, got %q", outStr)
 	}
 	if !strings.Contains(outStr, "NET_OFFLINE_ENFORCED") {
 		t.Fatalf("expected offline network enforcement (no eth0), got %q", outStr)

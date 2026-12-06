@@ -23,7 +23,28 @@ const (
 	ioctlTIOCGPTN   = 0x80045430
 	ioctlTIOCSPTLCK = 0x40045431
 	ioctlTIOCSWINSZ = 0x5414
+
+	// Linux capability constants for locking down guest mounts & kernel modules before exec.
+	linuxCapVer3      = 0x20080522
+	capSysModule      = 16
+	capSysRawio       = 17
+	capSysAdmin       = 21
+	capSysBoot        = 22
+	prCapBSetDrop     = 24
+	prCapAmbient      = 47
+	prCapAmbientClear = 4
 )
+
+type capHeader struct {
+	version uint32
+	pid     int32
+}
+
+type capData struct {
+	effective   uint32
+	permitted   uint32
+	inheritable uint32
+}
 
 type winsize struct {
 	Row    uint16
@@ -107,10 +128,13 @@ func runInit() int {
 		mountedPaths = append(mountedPaths, m.GuestPath)
 	}
 	for dst, src := range spec.FileBindings {
-		f, err := os.OpenFile(dst, os.O_RDONLY|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
+		f, err := os.OpenFile(dst, os.O_RDONLY|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 		if err == nil {
 			f.Close()
 			err = syscall.Mount(src, dst, "", syscall.MS_BIND, "")
+			if err == nil {
+				err = syscall.Mount("", dst, "", syscall.MS_BIND|syscall.MS_REMOUNT|syscall.MS_RDONLY, "")
+			}
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[hardshell-init] bind session file %s: %v\n", dst, err)
@@ -182,6 +206,13 @@ func runInit() int {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[hardshell-init] executable %q not found in guest PATH: %v\n", spec.AgentBinary, err)
 		return 127
+	}
+
+	// Drop mount and kernel-module capabilities from the bounding set so the guest
+	// workload cannot unmount read-only shares (/workspace/.git, /opt/hardshell, rule bindings).
+	if err := dropWorkloadCapabilities(); err != nil {
+		fmt.Fprintf(os.Stderr, "[hardshell-init] drop workload capabilities: %v\n", err)
+		return 1
 	}
 
 	cmd := exec.Command(binPath, spec.AgentArgs...)
@@ -450,6 +481,30 @@ func loadKernelModules() {
 			_ = exec.Command("/sbin/modprobe", "-q", mod).Run()
 		}
 	}
+}
+
+func dropWorkloadCapabilities() error {
+	var dropMask uint32
+	for _, capNum := range []uintptr{capSysModule, capSysRawio, capSysAdmin} {
+		if _, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prCapBSetDrop, capNum, 0, 0, 0, 0); errno != 0 {
+			return fmt.Errorf("prctl(PR_CAPBSET_DROP, %d): %w", capNum, errno)
+		}
+		dropMask |= 1 << uint(capNum)
+	}
+	_, _, _ = syscall.Syscall6(syscall.SYS_PRCTL, prCapAmbient, prCapAmbientClear, 0, 0, 0, 0)
+
+	hdr := capHeader{version: linuxCapVer3}
+	var data [2]capData
+	if _, _, errno := syscall.Syscall(syscall.SYS_CAPGET, uintptr(unsafe.Pointer(&hdr)), uintptr(unsafe.Pointer(&data[0])), 0); errno != 0 {
+		return fmt.Errorf("capget: %w", errno)
+	}
+	data[0].effective &^= dropMask
+	data[0].permitted &^= dropMask
+	data[0].inheritable &^= dropMask
+	if _, _, errno := syscall.Syscall(syscall.SYS_CAPSET, uintptr(unsafe.Pointer(&hdr)), uintptr(unsafe.Pointer(&data[0])), 0); errno != 0 {
+		return fmt.Errorf("capset: %w", errno)
+	}
+	return nil
 }
 
 func bindConsoleRaw(devPath string) {
